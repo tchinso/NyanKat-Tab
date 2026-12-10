@@ -3,13 +3,15 @@
 const DEFAULT_SETTINGS = {
   sendZeroOnYouTube: true,
   enableKoneBase64AutoDecode: true,
-  disableNewTabFavoritesRedirect: false
+  disableNewTabFavoritesRedirect: false,
+  mengzhanBaiduEnabled: true
 };
 
 const checkboxControls = {
   sendZeroOnYouTube: document.querySelector("#sendZeroOnYouTube"),
   enableKoneBase64AutoDecode: document.querySelector("#enableKoneBase64AutoDecode"),
-  disableNewTabFavoritesRedirect: document.querySelector("#disableNewTabFavoritesRedirect")
+  disableNewTabFavoritesRedirect: document.querySelector("#disableNewTabFavoritesRedirect"),
+  mengzhanBaiduEnabled: document.querySelector("#mengzhanBaiduEnabled")
 };
 
 const statusElement = document.querySelector("#status");

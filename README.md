@@ -1,6 +1,6 @@
 # NyanKatX3 Tab
 
-Current release: **1.6.2**.
+Current release: **1.7.0**.
 
 Chrome MV3 extension for:
 
@@ -11,6 +11,7 @@ Chrome MV3 extension for:
 - decoding selected Base64 text from the `NyanKatX3 Tab` right-click menu, including up to three nested Base64 layers
 - decoding image QR codes locally with bundled ZXing JavaScript 0.23.0 from the image right-click menu; HTTP(S) results open immediately in the current tab, while other content is shown as copyable text. Bare domain names use HTTPS. If the source tab has navigated during decoding, the URL opens in a new tab instead. HTTP(S) and image data URLs are supported (20MB / 32MP limit); inaccessible, blob, and unrecognized images show an error. No additional permissions or runtime CDN code are needed.
 - automatically decoding detected Base64 text on `kone.gg`, with nested decoding, clickable links, copy buttons, and original text reveal
+- opening the Baidu share in a new tab after the user acquires VIP download access on a Mengzhan article. **mengzhan에서 바이두 링크까지 바로 이동** is enabled by default in **기본**. For an article that already has access, click **百度网盘下载**. The extension fills a missing `pwd` from that resource's **提取码**.
 - showing floating auto-scroll buttons with configurable opacity and site exclusions
 - previewing links in a movable popup after a long click or long hover
 - translating dragged text selections into Korean when the drag ends with the browser's Language Detector and Translator APIs

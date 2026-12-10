@@ -15,7 +15,7 @@ async function loadSubtitleScripts(popup) {
   }
 }
 
-function createPopup({ onlineSearchResponse = { ok: true } } = {}) {
+function createPopup({ onlineSearchResponse = { ok: true }, syncSettings = {} } = {}) {
   const scripts = [];
   const events = [];
   const changingEvents = [];
@@ -25,7 +25,7 @@ function createPopup({ onlineSearchResponse = { ok: true } } = {}) {
   for (const id of [
     "status", "openScrollSettings", "openKioDownload",
     "openLinkPreviewSettings", "openDragHoverTranslationSettings",
-    "sendZeroOnYouTube", "enableKoneBase64AutoDecode", "disableNewTabFavoritesRedirect",
+    "sendZeroOnYouTube", "enableKoneBase64AutoDecode", "disableNewTabFavoritesRedirect", "mengzhanBaiduEnabled",
     "subtitleStatus", "downloadStatus", "searchSubtitlesOnline", "basicTab", "subtitleTab",
     "overlaySubtitleTab", "styleSubtitleTab", "extractSubtitleTab",
     "basicPanel", "subtitlePanel", "overlaySubtitlePanel", "styleSubtitlePanel", "downloadPanel"
@@ -89,7 +89,10 @@ function createPopup({ onlineSearchResponse = { ok: true } } = {}) {
       getURL: file => "chrome-extension://test/" + file,
       async sendMessage({ type }) { messages.push(type); return onlineSearchResponse; }
     },
-    storage: { sync: { get(defaults, callback) { callback(defaults); } } }
+    storage: { sync: {
+      get(defaults, callback) { callback({ ...defaults, ...syncSettings }); },
+      set(values, callback) { Object.assign(syncSettings, values); callback(); }
+    } }
   };
   vm.runInNewContext(fs.readFileSync(path.join(root, "popup.js"), "utf8"), {
     window, document, chrome,
@@ -129,6 +132,24 @@ test("basic popup excludes subtitle-only scripts from its startup path", () => {
   const popup = createPopup();
   assert.deepEqual(popup.scripts, []);
   assert.deepEqual(popup.events, []);
+});
+
+test("the Mengzhan Baidu checkbox defaults to on and saves changes in sync storage", () => {
+  const html = fs.readFileSync(path.join(root, "popup.html"), "utf8");
+  assert.match(html, /<label class="toggle-row" for="mengzhanBaiduEnabled">\s*<span>mengzhan에서 바이두 링크까지 바로 이동<\/span>\s*<input id="mengzhanBaiduEnabled" type="checkbox">/);
+  const syncSettings = {};
+  const control = createPopup({ syncSettings }).elements.get("mengzhanBaiduEnabled");
+  assert.equal(control.checked, true);
+
+  control.checked = false;
+  control.emit("change");
+  assert.deepEqual(syncSettings, { mengzhanBaiduEnabled: false });
+  const reopened = createPopup({ syncSettings }).elements.get("mengzhanBaiduEnabled");
+  assert.equal(reopened.checked, false);
+
+  reopened.checked = true;
+  reopened.emit("change");
+  assert.equal(syncSettings.mengzhanBaiduEnabled, true);
 });
 
 test("subtitle views load their scripts once in dependency order", async () => {

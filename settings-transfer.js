@@ -9,6 +9,7 @@
     sendZeroOnYouTube: true,
     enableKoneBase64AutoDecode: true,
     enableDragHoverTranslation: false,
+    mengzhanBaiduEnabled: true,
     floatingScrollSettings: {
       enabled: true,
       showPositionHandle: true,
@@ -34,7 +35,7 @@
   };
   const BOOLEAN_SYNC_KEYS = [
     "disableNewTabFavoritesRedirect", "sendZeroOnYouTube",
-    "enableKoneBase64AutoDecode", "enableDragHoverTranslation"
+    "enableKoneBase64AutoDecode", "enableDragHoverTranslation", "mengzhanBaiduEnabled"
   ];
   const DEFAULT_STYLE = window.NyanKatSubtitleStyle.DEFAULT_STYLE;
   const PORTABLE_FONTS = new Set([

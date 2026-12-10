@@ -2,6 +2,7 @@
 
 importScripts("speech-background.js");
 importScripts("subtitle-translation-cache.js");
+importScripts("mengzhan-baidu-background.js");
 
 importScripts("floating-scroll-sites.js", "subtitle-extractor.js", "subtitle-downloads.js", "subtitle-translation-router.js", "link-preview-background.js");
 importScripts("vendor/zxing/index.min.js", "qr-decoder.js");
@@ -10,6 +11,7 @@ const DEFAULT_SETTINGS = {
   disableNewTabFavoritesRedirect: false,
   sendZeroOnYouTube: true,
   enableKoneBase64AutoDecode: true,
+  mengzhanBaiduEnabled: true,
   floatingScrollSettings: {
     enabled: true,
     showPositionHandle: true,

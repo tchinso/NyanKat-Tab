@@ -95,8 +95,9 @@ test("export includes all persistent settings and omits a PC-installed subtitle 
   assert.equal(exported.schemaVersion, 1);
   assert.deepEqual(Object.keys(exported.sync).sort(), [
     "disableNewTabFavoritesRedirect", "enableDragHoverTranslation", "enableKoneBase64AutoDecode",
-    "floatingScrollDisabledSites", "floatingScrollSettings", "linkPreviewSettings", "sendZeroOnYouTube"
+    "floatingScrollDisabledSites", "floatingScrollSettings", "linkPreviewSettings", "mengzhanBaiduEnabled", "sendZeroOnYouTube"
   ].sort());
+  assert.equal(exported.sync.mengzhanBaiduEnabled, true);
   assert.equal(exported.sync.enableDragHoverTranslation, true);
   assert.equal(exported.sync.linkPreviewSettings.trigger, "longHover");
   assert.equal(exported.local.subtitleStyle.font, undefined);
@@ -106,6 +107,23 @@ test("export includes all persistent settings and omits a PC-installed subtitle 
   assert.deepEqual(exported.local.subtitleStylePresets, []);
   assert.equal(exported.local.subtitleStylePresetId, "");
   assert.deepEqual(plain(h.transfer.parseImport(JSON.stringify(exported))).sync, exported.sync);
+});
+
+test("the Mengzhan Baidu setting round-trips and older backups preserve it", async () => {
+  const source = harness({ mengzhanBaiduEnabled: false });
+  const file = await source.transfer.buildExport();
+  assert.equal(file.sync.mengzhanBaiduEnabled, false);
+
+  const receiving = harness();
+  await receiving.transfer.applyImport(receiving.transfer.parseImport(JSON.stringify(file)));
+  assert.equal(receiving.sync.mengzhanBaiduEnabled, false);
+
+  delete file.sync.mengzhanBaiduEnabled;
+  await receiving.transfer.applyImport(receiving.transfer.parseImport(JSON.stringify(file)));
+  assert.equal(receiving.sync.mengzhanBaiduEnabled, false);
+
+  file.sync.mengzhanBaiduEnabled = "false";
+  assert.throws(() => receiving.transfer.parseImport(JSON.stringify(file)), /mengzhanBaiduEnabled/);
 });
 
 test("settings transfers use the default when a preview trigger is unsupported", async () => {
