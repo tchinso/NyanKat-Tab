@@ -184,6 +184,13 @@
     frame.style.top = top + "px";
   }
 
+  function sendSelection() {
+    const node = selection.kind === "control" ? selection.element : selection.range.commonAncestorContainer;
+    const element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+    const language = element?.closest("[lang]")?.getAttribute("lang") ?? document.documentElement.lang;
+    send("translate", { text: pendingText, language });
+  }
+
   function showAt(x, y) {
     if (!enabled || !selection || selection.text === dismissedText || !ensureHost()) return;
     clearTimers();
@@ -194,7 +201,7 @@
     if (shownText !== selection.text) {
       shownText = selection.text;
       pendingText = selection.text;
-      send("translate", { text: pendingText });
+      sendSelection();
     }
   }
 
@@ -310,7 +317,7 @@
       if (!message || message.channel !== CHANNEL || message.token !== token) return;
       if (message.type === "ready") {
         frameReady = true;
-        if (pendingText) send("translate", { text: pendingText });
+        if (pendingText) sendSelection();
       } else if (message.type === "size" && Number.isFinite(message.height)) {
         frameHeight = Math.max(48, Math.min(350, Math.ceil(message.height)));
         if (visible) positionFrame();

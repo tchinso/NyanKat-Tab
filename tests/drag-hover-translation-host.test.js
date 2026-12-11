@@ -6,6 +6,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
+const modelsScript = fs.readFileSync(path.join(__dirname, "..", "drag-hover-translation-models.js"), "utf8");
 const script = fs.readFileSync(path.join(__dirname, "..", "drag-hover-translation-host.js"), "utf8");
 
 function deferred() {
@@ -38,13 +39,16 @@ function harness(options = {}) {
     translatorCreate: 0,
     translatorAttempts: 0,
     detections: 0,
+    extensionDetections: 0,
     translates: 0,
     activation: false,
     translated: options.translated || "안녕하세요",
     translationWait: options.translationWait || null
   };
   const LanguageDetector = {
-    async availability() { return state.detectorReady ? "available" : "downloadable"; },
+    async availability() {
+      return options.detectorAvailability?.() ?? (state.detectorReady ? "available" : "downloadable");
+    },
     create() {
       if (!state.detectorReady) assert.equal(state.activation, true, "download starts in the iframe click");
       state.detectorReady = true;
@@ -55,6 +59,14 @@ function harness(options = {}) {
       });
     }
   };
+  const chrome = options.detectExtensionLanguage ? {
+    i18n: {
+      async detectLanguage(input) {
+        state.extensionDetections += 1;
+        return options.detectExtensionLanguage(input);
+      }
+    }
+  } : undefined;
   const Translator = {
     async availability(pair) { return options.translatorAvailability?.(pair) || (state.translatorReady ? "available" : "downloadable"); },
     create(pair) {
@@ -82,30 +94,167 @@ function harness(options = {}) {
   const document = {
     body: { scrollHeight: 80 },
     querySelector(id) { return elements.get(id); },
-    permissionsPolicy: { allowsFeature() { return true; } }
+    permissionsPolicy: { allowsFeature(feature) { return feature !== options.blockedFeature; } }
   };
   const window = { addEventListener(type, callback) { listeners.set(type, callback); } };
-  vm.runInNewContext(script, {
+  const timers = new Map();
+  let nextTimerId = 0;
+  const context = vm.createContext({
     window, document, parent, location: { hash: "#test-token" },
-    LanguageDetector, Translator, ResizeObserver: class { observe() {} },
-    requestAnimationFrame(callback) { callback(); }, AbortController, Promise, Map, Error
+    LanguageDetector, Translator, chrome, ResizeObserver: class { observe() {} },
+    requestAnimationFrame(callback) { callback(); }, AbortController, DOMException, Promise, Map, Error,
+    setTimeout(callback, delay) {
+      const id = ++nextTimerId;
+      timers.set(id, { callback, delay });
+      return id;
+    },
+    clearTimeout(id) { timers.delete(id); }
   });
+  vm.runInContext(modelsScript, context);
+  vm.runInContext(script, context);
   return {
     state, messages, elements,
-    translate(text) { listeners.get("message")({ source: parent, data: { channel: "nyankat-drag-hover-translation", token: "test-token", type: "translate", text } }); },
-    clickPrepare() { state.activation = true; try { elements.get("#prepare").click(); } finally { state.activation = false; } }
+    translate(text, language) {
+      listeners.get("message")({
+        source: parent,
+        data: { channel: "nyankat-drag-hover-translation", token: "test-token", type: "translate", text, language }
+      });
+    },
+    clickPrepare() { state.activation = true; try { elements.get("#prepare").click(); } finally { state.activation = false; } },
+    expireDeadline(delay) {
+      const matches = [...timers.entries()].filter(([, timer]) => timer.delay === delay);
+      assert.equal(matches.length, 1);
+      const [id, { callback }] = matches[0];
+      timers.delete(id);
+      callback();
+    }
   };
 }
 
 test("available browser models detect the selected language and show Korean locally", async () => {
-  const h = harness();
+  const h = harness({ detectExtensionLanguage: () => ({ isReliable: true, languages: [{ language: "ja", percentage: 100 }] }) });
   h.translate("Hello world");
   await settle();
   assert.equal(h.elements.get("#result").textContent, "안녕하세요");
   assert.equal(h.state.detectorCreate, 1);
+  assert.equal(h.state.extensionDetections, 0);
   assert.equal(h.state.translatorCreate, 1);
   assert.equal(h.state.translates, 1);
   assert.equal(h.elements.get("#prepare").hidden, true);
+});
+
+test("the extension detects language without preparing a downloadable browser detector", async () => {
+  const h = harness({
+    detectorReady: false,
+    detectExtensionLanguage(input) {
+      assert.equal(input, "This English selection can be detected locally.");
+      return { isReliable: true, languages: [{ language: "en", percentage: 100 }] };
+    }
+  });
+  h.translate("This English selection can be detected locally.");
+  await settle();
+  assert.equal(h.state.detectorCreate, 0);
+  assert.equal(h.state.extensionDetections, 1);
+  assert.equal(h.state.translates, 1);
+  assert.equal(h.elements.get("#result").textContent, "안녕하세요");
+  assert.equal(h.elements.get("#prepare").hidden, true);
+});
+
+test("extension detection still prompts to prepare a downloadable translator", async () => {
+  const h = harness({
+    detectorReady: false,
+    translatorReady: false,
+    detectExtensionLanguage: () => ({ isReliable: true, languages: [{ language: "en", percentage: 100 }] })
+  });
+  h.translate("This English selection needs a translation model.");
+  await settle();
+  assert.equal(h.state.detectorCreate, 0);
+  assert.equal(h.state.translatorAttempts, 0);
+  assert.equal(h.elements.get("#prepare").textContent, "번역 모델 준비");
+  assert.equal(h.elements.get("#prepare").disabled, false);
+  h.clickPrepare();
+  await settle();
+  assert.equal(h.state.translatorCreate, 1);
+  assert.equal(h.elements.get("#result").textContent, "안녕하세요");
+});
+
+test("short selections can use script or page language when extension detection is unreliable", async () => {
+  const translatedLanguages = [];
+  const h = harness({
+    detectorReady: false,
+    detectExtensionLanguage: () => ({ isReliable: false, languages: [{ language: "es", percentage: 100 }] }),
+    translatorCreation(pair) { translatedLanguages.push(pair.sourceLanguage); }
+  });
+  h.translate("こんにちは", "en-US");
+  await settle();
+  assert.equal(h.elements.get("#result").textContent, "안녕하세요");
+
+  h.translate("Hello world", "en-US");
+  await settle();
+  assert.equal(h.elements.get("#result").textContent, "안녕하세요");
+  assert.deepEqual(translatedLanguages, ["ja", "en"]);
+});
+
+test("extension detection can run when the browser language detector is blocked", async () => {
+  const h = harness({
+    blockedFeature: "language-detector",
+    detectExtensionLanguage: () => ({ isReliable: true, languages: [{ language: "en", percentage: 100 }] })
+  });
+  h.translate("This page has a language detector policy.");
+  await settle();
+  assert.equal(h.state.detectorCreate, 0);
+  assert.equal(h.state.extensionDetections, 1);
+  assert.equal(h.elements.get("#result").textContent, "안녕하세요");
+});
+
+test("extension detection can run when checking the browser language detector stalls", async () => {
+  const wait = deferred();
+  const h = harness({
+    detectorAvailability: () => wait.promise,
+    detectExtensionLanguage: () => ({ isReliable: true, languages: [{ language: "en", percentage: 100 }] })
+  });
+  h.translate("This text has a stalled detector status check.");
+  await settle();
+  h.expireDeadline(5000);
+  await settle();
+  assert.equal(h.state.detectorCreate, 0);
+  assert.equal(h.state.extensionDetections, 1);
+  assert.equal(h.elements.get("#result").textContent, "안녕하세요");
+});
+
+test("a stalled translation model preparation can be retried", async () => {
+  const wait = deferred();
+  let attempts = 0;
+  let firstSignal;
+  let lateDestroyed = false;
+  const h = harness({
+    translatorReady: false,
+    translatorCreation(pair) {
+      attempts += 1;
+      if (attempts !== 1) return null;
+      firstSignal = pair.signal;
+      return wait.promise;
+    }
+  });
+  h.translate("This translation model can be retried.");
+  await settle();
+  h.clickPrepare();
+  assert.equal(h.elements.get("#prepare").disabled, true);
+
+  h.expireDeadline(30000);
+  await settle();
+  assert.equal(firstSignal.aborted, true);
+  assert.equal(h.elements.get("#prepare").hidden, false);
+  assert.equal(h.elements.get("#prepare").disabled, false);
+  h.clickPrepare();
+  await settle();
+  assert.equal(attempts, 2);
+  assert.equal(h.elements.get("#result").textContent, "안녕하세요");
+
+  wait.resolve({ destroy() { lateDestroyed = true; } });
+  await settle();
+  assert.equal(lateDestroyed, true);
+  assert.equal(h.elements.get("#result").textContent, "안녕하세요");
 });
 
 test("a delayed translator download falls back to a direct click", async () => {

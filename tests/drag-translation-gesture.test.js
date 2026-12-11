@@ -22,6 +22,7 @@ function harness(enabled = true) {
   class FakeElement {
     constructor(tagName) {
       this.tagName = tagName;
+      this.nodeType = 1;
       this.style = {};
       this.children = [];
       this.isConnected = false;
@@ -37,7 +38,9 @@ function harness(enabled = true) {
       this.listeners.get(name).push(callback);
     }
 
-    setAttribute() {}
+    setAttribute(name, value) { this[name] = value; }
+    getAttribute(name) { return this[name] ?? null; }
+    closest(selector) { return selector === "[lang]" && this.lang !== undefined ? this : null; }
 
     attachShadow() {
       this.shadowRoot = new FakeElement("shadow");
@@ -140,7 +143,7 @@ function harness(enabled = true) {
 
   vm.runInNewContext(script, {
     chrome, crypto: { randomUUID: () => "token-" + nextToken++ },
-    document, window, URL, AbortController,
+    document, window, URL, AbortController, Node: { ELEMENT_NODE: 1 },
     HTMLInputElement: FakeInput, HTMLTextAreaElement: FakeTextarea,
     MutationObserver: class { observe() {} },
     setTimeout(callback, delay = 0) {
@@ -204,6 +207,16 @@ test("a completed text drag opens translation without another hover", () => {
   assert.equal(app.tooltip()?.style.display, "block");
   app.ready();
   assert.deepEqual(app.sent.filter(message => message.type === "translate").map(message => message.text), ["Hello world"]);
+});
+
+test("the selected element's language is sent as a hint for short text", () => {
+  const app = harness();
+  app.target.setAttribute("lang", "fr");
+  app.selectText("Bonjour");
+  app.drag(8);
+  app.ready();
+  const request = app.sent.find(message => message.type === "translate");
+  assert.equal(request.language, "fr");
 });
 
 test("a three-pixel drag with an actual selection also opens translation", () => {

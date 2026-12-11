@@ -1,6 +1,7 @@
 "use strict";
 
 (() => {
+  const { supported, hasExtensionDetector, withTimeout, createModel } = NyanKatDragTranslation;
   const CHANNEL = "nyankat-drag-hover-translation";
   const token = location.hash.slice(1);
   const result = document.querySelector("#result");
@@ -10,6 +11,7 @@
   const translations = new Map();
   let detector = null;
   let text = "";
+  let languageHint = "";
   let requestId = 0;
   let pendingAction = null;
   let preparing = false;
@@ -37,39 +39,62 @@
     return id === requestId && !!text;
   }
 
-  function assertApis() {
-    if (typeof LanguageDetector === "undefined" || typeof Translator === "undefined" ||
-        typeof LanguageDetector.availability !== "function" ||
-        typeof Translator.availability !== "function") {
-      throw new Error("이 브라우저에서는 언어 감지 및 번역 API를 사용할 수 없습니다.");
-    }
+  function allowsFeature(feature) {
     const policy = document.permissionsPolicy || document.featurePolicy;
-    if (policy && typeof policy.allowsFeature === "function" &&
-        (!policy.allowsFeature("language-detector") || !policy.allowsFeature("translator"))) {
-      throw new Error("이 페이지가 브라우저 번역 API 사용을 허용하지 않습니다.");
-    }
+    return typeof policy?.allowsFeature !== "function" || policy.allowsFeature(feature);
   }
 
   function sourceLanguage(value) {
     const tag = String(value || "").trim();
-    if (!/^[a-z]{2,8}(?:-[a-z0-9]{1,8})*$/i.test(tag)) return "";
+    if (!/^(?:[a-z]{2,3}|[a-z]{5,8})(?:-[a-z0-9]{1,8})*$/i.test(tag)) return "";
     if (/^zh-hant(?:-|$)/i.test(tag) || /^zh-(?:tw|hk|mo)(?:-|$)/i.test(tag)) return "zh-Hant";
     return tag.split("-")[0].toLowerCase();
   }
 
-  async function getDetector(id) {
-    if (detector) return detector;
-    const availability = await LanguageDetector.availability();
-    if (!isCurrent(id)) return null;
-    if (availability === "unavailable") throw new Error("이 브라우저에서 언어 감지를 사용할 수 없습니다.");
-    if (availability !== "available") {
-      show("언어 감지 모델을 먼저 준비해 주세요.", { kind: "detector" });
-      return null;
+  async function detectLanguage(input, hint, id) {
+    const api = globalThis.LanguageDetector;
+    if (supported(api) && allowsFeature("language-detector")) {
+      try {
+        if (!detector) {
+          const availability = await withTimeout(() => api.availability());
+          if (!isCurrent(id)) return null;
+          if (availability === "available") {
+            const instance = await createModel(api);
+            if (!isCurrent(id)) { instance.destroy(); return null; }
+            detector = instance;
+          } else if (!hasExtensionDetector()) {
+            if (availability === "unavailable") throw new Error("이 브라우저에서 언어 감지를 사용할 수 없습니다.");
+            show("언어 감지 모델을 먼저 준비해 주세요.", { kind: "detector" });
+            return null;
+          }
+        }
+        if (detector) {
+          const detections = await withTimeout(signal => detector.detect(input, { signal }));
+          const best = detections?.[0];
+          const language = sourceLanguage(best?.detectedLanguage);
+          if (language && language !== "und" && Number(best?.confidence) >= 0.2) return language;
+          if (!hasExtensionDetector()) return "";
+        }
+      } catch (error) {
+        if (!hasExtensionDetector()) throw error;
+      }
     }
-    const instance = await LanguageDetector.create();
-    if (!isCurrent(id)) { instance.destroy(); return null; }
-    detector = instance;
-    return detector;
+    if (!isCurrent(id)) return null;
+    if (!hasExtensionDetector()) throw new Error("이 브라우저에서 언어 감지를 사용할 수 없습니다.");
+
+    // The extension's built-in detector can run even while the AI model is missing.
+    const detection = await withTimeout(() => chrome.i18n.detectLanguage(input));
+    const language = sourceLanguage(detection?.languages?.[0]?.language);
+    if (detection?.isReliable && language && language !== "und") return language;
+    if (/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(input)) return "ja";
+    if (/\p{Script=Han}/u.test(input)) {
+      if (["ja", "zh", "zh-Hant"].includes(hint)) return hint;
+      if (language === "zh" || language === "zh-Hant") return language;
+    }
+    if (hint && /\p{Script=Latin}/u.test(input) && new Intl.Locale(hint).maximize().script === "Latn") {
+      return hint;
+    }
+    return "";
   }
 
   async function getTranslator(language, id) {
@@ -81,14 +106,14 @@
       try {
         // Try the detected pair immediately after detector preparation. Some
         // browsers keep the original click activation through this operation.
-        const instance = await Translator.create({ ...pair, monitor: m => monitor(m, id) });
+        const instance = await createModel(Translator, pair, downloadProgress(id));
         if (!isCurrent(id)) { instance.destroy(); return null; }
         translators.set(language, instance);
         return instance;
       } catch {
         if (!isCurrent(id)) return null;
         try {
-          if (await Translator.availability(pair) === "unavailable") {
+          if (await withTimeout(() => Translator.availability(pair)) === "unavailable") {
             if (isCurrent(id)) show("감지한 언어는 이 브라우저에서 한국어로 번역할 수 없습니다.");
             return null;
           }
@@ -98,14 +123,14 @@
         return null;
       }
     }
-    const availability = await Translator.availability(pair);
+    const availability = await withTimeout(() => Translator.availability(pair));
     if (!isCurrent(id)) return null;
     if (availability === "unavailable") throw new Error("감지한 언어는 이 브라우저에서 한국어로 번역할 수 없습니다.");
     if (availability !== "available") {
       show("번역 모델을 먼저 준비해 주세요.", { kind: "translator", language });
       return null;
     }
-    const instance = await Translator.create(pair);
+    const instance = await createModel(Translator, pair);
     if (!isCurrent(id)) { instance.destroy(); return null; }
     translators.set(language, instance);
     return instance;
@@ -113,24 +138,26 @@
 
   async function translate(id) {
     if (!isCurrent(id)) return;
-    if (translations.has(text)) {
-      show(translations.get(text));
+    const cacheKey = languageHint + "\0" + text;
+    if (translations.has(cacheKey)) {
+      show(translations.get(cacheKey));
       return;
     }
     try {
-      assertApis();
       if (/^[\p{Script=Hangul}\p{N}\p{P}\p{Z}\s]+$/u.test(text)) {
         send("skip");
         return;
       }
+      if (!supported(globalThis.Translator)) {
+        throw new Error("이 브라우저에서 번역 API를 사용할 수 없습니다.");
+      }
+      if (!allowsFeature("translator")) {
+        throw new Error("이 페이지가 브라우저 번역 API 사용을 허용하지 않습니다.");
+      }
       show("언어 감지 중…");
-      const currentDetector = await getDetector(id);
-      if (!currentDetector || !isCurrent(id)) return;
-      const detections = await currentDetector.detect(text);
-      if (!isCurrent(id)) return;
-      const best = detections?.[0];
-      const language = sourceLanguage(best?.detectedLanguage);
-      if (!language || language === "und" || Number(best?.confidence) < 0.2) {
+      const language = await detectLanguage(text, languageHint, id);
+      if (language === null || !isCurrent(id)) return;
+      if (!language) {
         show("언어를 정확히 감지하지 못했습니다. 문장을 더 길게 선택해 주세요.");
         return;
       }
@@ -139,10 +166,14 @@
       const currentTranslator = await getTranslator(language, id);
       if (!currentTranslator || !isCurrent(id)) return;
       translationAbort?.abort();
-      translationAbort = new AbortController();
-      const translated = await currentTranslator.translate(text, { signal: translationAbort.signal });
+      const controller = new AbortController();
+      translationAbort = controller;
+      const translated = await withTimeout(signal => {
+        signal.addEventListener("abort", () => controller.abort(), { once: true });
+        return currentTranslator.translate(text, { signal: controller.signal });
+      }, 15000);
       if (!isCurrent(id)) return;
-      translations.set(text, translated);
+      translations.set(cacheKey, translated);
       while (translations.size > 100) translations.delete(translations.keys().next().value);
       show(translated || "번역 결과가 비어 있습니다.");
     } catch (error) {
@@ -152,13 +183,11 @@
     }
   }
 
-  function monitor(m, id) {
-    m.addEventListener("downloadprogress", event => {
+  function downloadProgress(id) {
+    return percent => {
       if (!isCurrent(id)) return;
-      const total = Number(event.total) || 1;
-      const percent = Math.max(0, Math.min(100, Math.round(Number(event.loaded) / total * 100)));
       show("모델 다운로드 중… " + percent + "%", pendingAction);
-    });
+    };
   }
 
   prepareButton.addEventListener("click", () => {
@@ -168,19 +197,14 @@
     preparing = true;
     show("모델을 준비 중…", action);
     // create() must run directly inside this iframe's click activation.
-    let creation;
-    try {
-      creation = action.kind === "detector"
-        ? LanguageDetector.create({ monitor: m => monitor(m, id) })
-        : Translator.create({ sourceLanguage: action.language, targetLanguage: "ko", monitor: m => monitor(m, id) });
-    } catch (error) {
-      creation = Promise.reject(error);
-    }
-    void Promise.resolve(creation).then(instance => {
+    const creation = action.kind === "detector"
+      ? createModel(LanguageDetector, {}, downloadProgress(id))
+      : createModel(Translator, { sourceLanguage: action.language, targetLanguage: "ko" }, downloadProgress(id));
+    void creation.then(instance => {
       if (action.kind === "detector") {
         detector?.destroy();
         detector = instance;
-        prepareTranslatorAfterDetector = true;
+        prepareTranslatorAfterDetector = isCurrent(id);
       } else {
         translators.get(action.language)?.destroy();
         translators.set(action.language, instance);
@@ -188,14 +212,15 @@
       preparing = false;
       pendingAction = null;
       void translate(requestId);
-    }).catch(() => {
+    }).catch(error => {
       preparing = false;
       prepareTranslatorAfterDetector = false;
       if (!isCurrent(id)) {
         void translate(requestId);
         return;
       }
-      show("모델을 준비하지 못했습니다. 브라우저 설정을 확인한 뒤 다시 시도해 주세요.", action);
+      show(error?.name === "TimeoutError" ? error.message
+        : "모델을 준비하지 못했습니다. 브라우저 설정을 확인한 뒤 다시 시도해 주세요.", action);
     });
   });
 
@@ -207,6 +232,7 @@
       requestId += 1;
       translationAbort?.abort();
       text = "";
+      languageHint = "";
       pendingAction = null;
       prepareTranslatorAfterDetector = false;
       return;
@@ -214,10 +240,12 @@
     if (event.data.type !== "translate" || typeof event.data.text !== "string") return;
     const incoming = event.data.text.trim();
     if (!incoming || incoming.length > 4000) return;
-    if (incoming === text && pendingAction) return;
+    const hint = typeof event.data.language === "string" ? sourceLanguage(event.data.language) : "";
+    if (incoming === text && hint === languageHint && pendingAction) return;
     requestId += 1;
     translationAbort?.abort();
     text = incoming;
+    languageHint = hint;
     pendingAction = null;
     prepareTranslatorAfterDetector = false;
     void translate(requestId);
