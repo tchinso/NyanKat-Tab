@@ -80,8 +80,22 @@ main {
   grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
 }
 
-.position-handle-control {
+.position-handle-control,
+.full-row {
   grid-column: 1 / -1;
+}
+
+#scrollControls {
+  display: grid;
+  gap: 14px;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+#distanceError {
+  color: light-dark(#a4271b, #ffb4a8);
 }
 
 label {
@@ -90,6 +104,7 @@ label {
 }
 
 input,
+select,
 textarea {
   background: Canvas;
   border: 1px solid color-mix(in srgb, CanvasText 20%, transparent);
@@ -111,7 +126,8 @@ input[type="checkbox"] {
   min-height: 0;
 }
 
-input:disabled {
+input:disabled,
+select:disabled {
   opacity: .55;
 }
 

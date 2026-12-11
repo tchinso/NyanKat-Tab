@@ -82,6 +82,15 @@ class FakeElement {
     }
   }
 
+  appendChild(element) { this.append(element); return element; }
+
+  attachShadow() {
+    this.shadow = new FakeElement("shadow-root");
+    return this.shadow;
+  }
+
+  getContext() { return null; }
+
   remove() {
     if (!this.parentElement) return;
     this.parentElement.children = this.parentElement.children.filter((child) => child !== this);
@@ -158,7 +167,7 @@ class FakeElement {
 }
 
 function makePage(url = "https://www.youtube.com/watch?v=example", settings = {}) {
-  const stored = structuredClone(settings);
+  const stored = structuredClone({ floatingScrollSettings: { inputMode: "button" }, ...settings });
   const writes = [];
   const storageListeners = [];
   const scrolls = [];
@@ -184,10 +193,11 @@ function makePage(url = "https://www.youtube.com/watch?v=example", settings = {}
     createElement(tagName) { return new FakeElement(tagName); },
     querySelector(selector) { return html.matches(selector) ? html : html.querySelector(selector); },
     querySelectorAll(selector) { return [html, ...html.descendants()].filter((element) => element.matches(selector)); },
-    addEventListener(name, listener) {
+    addEventListener(name, listener, options) {
       const listeners = documentListeners.get(name) || [];
       listeners.push(listener);
       documentListeners.set(name, listeners);
+      options?.signal?.addEventListener("abort", () => listeners.splice(listeners.indexOf(listener), 1), { once: true });
     },
     dispatch(name) {
       for (const listener of documentListeners.get(name) || []) listener({ type: name, target: document });
@@ -214,13 +224,24 @@ function makePage(url = "https://www.youtube.com/watch?v=example", settings = {}
     requestAnimationFrame(callback) { animationFrames.set(++nextAnimationFrame, callback); return nextAnimationFrame; },
     cancelAnimationFrame(id) { animationFrames.delete(id); },
     clearTimeout() {},
-    addEventListener(name, listener) {
+    addEventListener(name, listener, options) {
       const listeners = windowListeners.get(name) || [];
       listeners.push(listener);
       windowListeners.set(name, listeners);
+      options?.signal?.addEventListener("abort", () => listeners.splice(listeners.indexOf(listener), 1), { once: true });
     },
     dispatch(name, values = {}) {
-      for (const listener of windowListeners.get(name) || []) listener({ type: name, target: window, ...values });
+      const event = {
+        type: name, target: window,
+        preventDefault() { this.defaultPrevented = true; },
+        stopImmediatePropagation() { this.stopped = true; },
+        ...values
+      };
+      for (const listener of windowListeners.get(name) || []) {
+        listener(event);
+        if (event.stopped) break;
+      }
+      return event;
     }
   };
   const chrome = {
@@ -239,6 +260,8 @@ function makePage(url = "https://www.youtube.com/watch?v=example", settings = {}
   };
   const context = vm.createContext({
     URL,
+    AbortController,
+    performance,
     Element: FakeElement,
     MutationObserver: class {
       constructor(callback) { this.callback = callback; observers.push(this); }
@@ -255,7 +278,9 @@ function makePage(url = "https://www.youtube.com/watch?v=example", settings = {}
     location: { href: url, hostname: new URL(url).hostname },
     chrome
   });
-  for (const filename of ["floating-scroll-sites.js", "floating-scroll.js"]) {
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, "manifest.json"), "utf8"));
+  const scrollScripts = manifest.content_scripts.find(entry => entry.js.includes("floating-scroll.js")).js;
+  for (const filename of scrollScripts) {
     vm.runInContext(fs.readFileSync(path.join(root, filename), "utf8"), context, { filename });
   }
   function runFrames(count = 1) {
@@ -308,6 +333,135 @@ test("the floating button hides during native video fullscreen and returns on ex
   page.document.fullscreenElement = null;
   page.document.dispatch("fullscreenchange");
   assert.equal(page.button().style.display, "grid");
+});
+
+function rightPointer(page, type, y, x = 100) {
+  return page.window.dispatch(type, {
+    target: page.body, clientX: x, clientY: y, pointerId: 1, pointerType: "mouse",
+    button: type === "pointermove" ? -1 : 2, buttons: type === "pointerup" ? 0 : 2
+  });
+}
+
+test("custom gesture boundaries preview and execute each action, with ordinary right clicks preserved", () => {
+  const page = makePage("https://example.com", {
+    floatingScrollSettings: { inputMode: "gesture", gestureDistances: { short: 35, medium: 70, long: 140 } }
+  });
+  page.documentScroll(20000);
+  assert.equal(page.button(), null);
+  function preview() {
+    const overlay = page.document.documentElement.children.find(child => child.shadow);
+    return overlay?.shadow.children.find(child => child.tagName === "DIV" && !child.hidden)?.textContent;
+  }
+  function begin() { rightPointer(page, "pointerdown", 200); }
+  function move(dy) { rightPointer(page, "pointermove", 200 + dy); }
+  function release(dy) { rightPointer(page, "pointerup", 200 + dy); }
+  function contextMenu() { return page.window.dispatch("contextmenu", { button: 2 }).defaultPrevented; }
+
+  begin();
+  move(34);
+  assert.equal(preview(), undefined);
+  release(34);
+  assert.ok(!contextMenu());
+  page.runFrames(8);
+  assert.equal(page.window.scrollY, 0);
+
+  begin();
+  move(35);
+  assert.match(preview(), /천천히/);
+  move(70);
+  assert.match(preview(), /빠르게/);
+  move(140);
+  assert.match(preview(), /95%/);
+  assert.equal(page.scrolls.length, 0, "preview never runs the action");
+  release(140);
+  assert.equal(preview(), undefined);
+  assert.ok(contextMenu());
+  assert.equal(page.scrolls.at(-1).top, (20000 - 720) * 0.95);
+
+  begin();
+  move(-35);
+  assert.match(preview(), /최상단/);
+  release(-35);
+  assert.equal(page.scrolls.at(-1).top, 0);
+  begin();
+  release(0);
+  assert.ok(!contextMenu());
+
+  begin(); move(35); release(35);
+  page.runFrames(8);
+  const slowDistance = page.window.scrollY;
+  page.window.dispatch("keydown");
+  begin(); move(70); release(70);
+  page.runFrames(8);
+  assert.ok(slowDistance > 0 && page.window.scrollY - slowDistance > slowDistance);
+});
+
+test("switching modes or excluding the current site during a stroke cancels the gesture", () => {
+  const page = makePage("https://example.com");
+  const settings = { inputMode: "gesture" };
+  page.documentScroll(20000);
+  page.updateSettings({ floatingScrollSettings: settings });
+  for (const change of [
+    { floatingScrollSettings: { inputMode: "button" } },
+    { floatingScrollDisabledSites: ["example.com"] }
+  ]) {
+    page.updateSettings({ floatingScrollSettings: settings });
+    assert.equal(page.button(), null);
+    rightPointer(page, "pointerdown", 100);
+    rightPointer(page, "pointermove", 400);
+    page.updateSettings(change);
+    rightPointer(page, "pointerup", 400);
+    assert.equal(page.scrolls.length, 0);
+    assert.ok(!page.document.documentElement.children.some(child => child.shadow));
+    assert.equal(Boolean(page.button()), Boolean(change.floatingScrollSettings));
+  }
+});
+
+test("an early contextmenu allows a second plain right click and supports a following gesture", () => {
+  const page = makePage("https://example.com", { floatingScrollSettings: { inputMode: "gesture" } });
+  page.documentScroll(20000);
+  const menu = () => page.window.dispatch("contextmenu", { button: 2 }).defaultPrevented;
+  rightPointer(page, "pointerdown", 200);
+  assert.ok(menu());
+  rightPointer(page, "pointerup", 200);
+  rightPointer(page, "pointerdown", 200);
+  assert.ok(!menu(), "quick second click can open the native menu");
+  rightPointer(page, "pointerup", 200);
+  assert.equal(page.scrolls.length, 0);
+
+  rightPointer(page, "pointerdown", 200);
+  assert.ok(menu());
+  rightPointer(page, "pointermove", 500);
+  rightPointer(page, "pointerup", 500);
+  assert.equal(page.scrolls.length, 1);
+  assert.equal(page.scrolls[0].top, (20000 - 720) * 0.95);
+});
+
+test("fullscreen and Escape clear an in-progress stroke and leave subsequent gestures available", () => {
+  const page = makePage("https://example.com", { floatingScrollSettings: { inputMode: "gesture" } });
+  page.documentScroll(20000);
+  const overlay = () => page.document.documentElement.children.some(child => child.shadow);
+  const drag = () => { rightPointer(page, "pointerdown", 200); rightPointer(page, "pointermove", 500); };
+  drag();
+  assert.ok(overlay());
+  page.window.dispatch("keydown", { key: "Escape" });
+  rightPointer(page, "pointerup", 500);
+  assert.ok(!overlay());
+  drag();
+  assert.ok(overlay());
+  page.document.fullscreenElement = new FakeElement("video");
+  page.document.dispatch("fullscreenchange");
+  rightPointer(page, "pointerup", 500);
+  assert.ok(!overlay());
+  drag();
+  assert.ok(!overlay(), "no stroke starts in fullscreen");
+  rightPointer(page, "pointerup", 500);
+  assert.equal(page.scrolls.length, 0);
+  page.document.fullscreenElement = null;
+  page.document.dispatch("fullscreenchange");
+  drag();
+  rightPointer(page, "pointerup", 500);
+  assert.equal(page.scrolls.length, 1);
 });
 
 function inlineStyles(element) {

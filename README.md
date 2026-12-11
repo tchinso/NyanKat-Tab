@@ -1,6 +1,6 @@
 # NyanKatX3 Tab
 
-Current release: **1.7.0**.
+Current release: **1.8.0**.
 
 Chrome MV3 extension for:
 
@@ -12,7 +12,7 @@ Chrome MV3 extension for:
 - decoding image QR codes locally with bundled ZXing JavaScript 0.23.0 from the image right-click menu; HTTP(S) results open immediately in the current tab, while other content is shown as copyable text. Bare domain names use HTTPS. If the source tab has navigated during decoding, the URL opens in a new tab instead. HTTP(S) and image data URLs are supported (20MB / 32MP limit); inaccessible, blob, and unrecognized images show an error. No additional permissions or runtime CDN code are needed.
 - automatically decoding detected Base64 text on `kone.gg`, with nested decoding, clickable links, copy buttons, and original text reveal
 - opening the Baidu share in a new tab after the user acquires VIP download access on a Mengzhan article. **mengzhan에서 바이두 링크까지 바로 이동** is enabled by default in **기본**. For an article that already has access, click **百度网盘下载**. The extension fills a missing `pwd` from that resource's **提取码**.
-- showing floating auto-scroll buttons with configurable opacity and site exclusions
+- controlling auto-scroll with floating buttons or right-button mouse gestures, with configurable speeds and site exclusions
 - previewing links in a movable popup after a long click or long hover
 - translating dragged text selections into Korean when the drag ends with the browser's Language Detector and Translator APIs
 - downloading detected soft subtitles and searching online under **자막 → 추출·검색**
@@ -61,7 +61,7 @@ Version **1.3.4** refreshes kio.ac download detection every two seconds and lets
 - `content_scripts.matches` for `https://www.youtube.com/*`: runs the YouTube watch-page helper.
 - `content_scripts.matches` for `https://kone.gg/*` and `https://*.kone.gg/*`: runs the automatic Base64 decoder only on kone.gg pages.
 - `content_scripts.matches` for `https://kio.ac/*` and `https://*.kio.ac/*`: unlocks disabled buttons, resets newly opened tooltip triggers, and detects `B/s)` text only on kio.ac pages.
-- `content_scripts.matches` for `http://*/*` and `https://*/*`: displays the local Base64 decode result in the selected frame. The floating auto-scroll buttons are shown once in the top-level page on configured hosts or sites covered by the default scroll setting.
+- `content_scripts.matches` for `http://*/*` and `https://*/*`: displays the local Base64 decode result in the selected frame. Auto-scroll controls run in the top-level page and respect site exclusions.
 
 No `tabs`, `scripting`, `activeTab`, `clipboardWrite`, `notifications`, or remote-code permissions are requested. Subtitle discovery and parsing run locally; downloading only requests the discovered resources from their original sites/CDNs. Subtitle bodies are kept in a bounded page-memory cache, and temporary discovery metadata is kept in extension session storage. Nothing is uploaded to a separate extraction service.
 
@@ -178,6 +178,8 @@ Tracks identify **전체 대사**, **표지판·노래**, and **강제 표시** 
 The file picker also opens ZIP archives and text MicroDVD `.sub` files. ZIP shows subtitle filenames and uncompressed sizes before extracting the selected entry. UTF-8 flags/Unicode path metadata and legacy CP949 names are supported. Limits are 32 MiB per ZIP, 1,024 entries, 64 MiB declared expanded total and 8 MiB per selected subtitle; encrypted, split and ZIP64 archives are not supported. Size and CRC checks run during extraction. MicroDVD uses embedded FPS when present, otherwise requires an explicit FPS. Image-based `.sub` subtitles are rejected.
 
 Floating scroll defaults are **🔽 7.5**, **⏬ 45**, and **⬇️ 95%** of the scrollable distance. Previously saved custom speeds are preserved.
+
+Open **자동 스크롤 설정 → 조작 방식** to choose **우클릭 제스처** (default for new installs) or **화면 버튼**. Hold the right mouse button and drag up to return to the top. Drag down by 24 px to start slow scrolling, 100 px to start fast scrolling, or 220 px to jump to 95%. The settings page lets you change all three distances. A line traces your drag and the on-screen label previews the action that will run on release.
 
 In the floating-scroll settings, **위치 조절 핸들 표시** is enabled by default to show a red circle in the center gap. Drag it to reposition the controls. It shares the scroll buttons' opacity. Thinner button backgrounds make room for the larger 24px handle while preserving the group dimensions and icon sizes.
 

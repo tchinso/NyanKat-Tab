@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "NyanKatX3 Tab",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "New tab redirect, link previews, on-device translation, subtitles, Base64 and QR decoding, auto-scroll, and kio.ac downloads.",
   "icons": {
     "16": "icon16.png",
@@ -105,6 +105,8 @@
       ],
       "js": [
         "floating-scroll-sites.js",
+        "floating-scroll-preferences.js",
+        "floating-scroll-gestures.js",
         "floating-scroll.js"
       ],
       "run_at": "document_start",

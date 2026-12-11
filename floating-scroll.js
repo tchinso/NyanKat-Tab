@@ -5,6 +5,8 @@
 const FLOATING_SCROLL_DEFAULT_SETTINGS = {
   floatingScrollSettings: {
     enabled: true,
+    inputMode: "gesture",
+    gestureDistances: NyanKatScrollPreferences.DEFAULT_GESTURE_DISTANCES,
     showPositionHandle: true,
     buttonSize: 72,
     opacity: 0.2,
@@ -36,6 +38,7 @@ const FLOATING_SCROLL_MAX_SPEED = 80;
 
 let scrollSettings = null;
 let container = null;
+let detachGestures = null;
 let scrollFrame = 0;
 let scrollSpeed = 0;
 let scrollAccumulator = 0;
@@ -62,6 +65,8 @@ function normalizeScrollSettings(value) {
   const defaultPosition = FLOATING_SCROLL_DEFAULT_SETTINGS.floatingScrollSettings.position;
   return {
     enabled: !value || value.enabled !== false,
+    inputMode: NyanKatScrollPreferences.normalizeInputMode(value?.inputMode),
+    gestureDistances: NyanKatScrollPreferences.normalizeGestureDistances(value?.gestureDistances),
     showPositionHandle: !value || value.showPositionHandle !== false,
     buttonSize: clampNumber(
       value && value.buttonSize,
@@ -346,14 +351,15 @@ function stopAutoScroll() {
   lastFrameTime = 0;
 }
 
-function startAutoScroll(speed) {
+function startAutoScroll(speed, startElement) {
   stopAutoScroll();
   scrollSpeed = clampNumber(speed, FLOATING_SCROLL_MIN_SPEED, FLOATING_SCROLL_MAX_SPEED, 0);
   if (!scrollSpeed) {
     return;
   }
 
-  scrollTarget = findScrollTarget(scrollSpeed);
+  const element = findClosestScrollableElement(startElement, scrollSpeed);
+  scrollTarget = element ? { element } : findScrollTarget(scrollSpeed);
 
   const tick = (timestamp) => {
     if (!scrollSpeed || isAtScrollLimit(scrollSpeed)) {
@@ -606,7 +612,7 @@ function removeContainer() {
 }
 
 function syncFullscreenVisibility() {
-  if (!container) {
+  if (!scrollSettings) {
     return;
   }
 
@@ -620,11 +626,36 @@ function syncFullscreenVisibility() {
     document.fullscreenElement || document.webkitFullscreenElement ||
     isYouTubeFullscreen || isNativeVideoFullscreen
   );
-  container.style.display = isFullscreen ? "none" : "grid";
+  if (container) container.style.display = isFullscreen ? "none" : "grid";
   if (isFullscreen) {
+    removeGestures();
     stopAutoScroll();
+  } else if (scrollSettings.inputMode === "gesture") {
+    if (!detachGestures) {
+      detachGestures = NyanKatScrollGestures.attach({
+        thresholds: scrollSettings.gestureDistances,
+        onAction: runScrollAction
+      });
+    }
   } else {
     positionContainer();
+  }
+}
+
+function removeGestures() {
+  if (detachGestures) {
+    detachGestures();
+    detachGestures = null;
+  }
+}
+
+function runScrollAction(action, startElement) {
+  if (!scrollSettings) return;
+  switch (action) {
+    case "slow": startAutoScroll(scrollSettings.downSpeed, startElement); break;
+    case "fast": startAutoScroll(scrollSettings.fastDownSpeed, startElement); break;
+    case "top": scrollPageTo(0); break;
+    case "nearBottom": scrollPageTo(getMaxScrollTop() * 0.95); break;
   }
 }
 
@@ -640,12 +671,15 @@ function scheduleFullscreenVisibility() {
 }
 
 function renderContainer() {
+  removeGestures();
+  removeContainer();
   if (!scrollSettings || !document.documentElement) {
-    removeContainer();
     return;
   }
-
-  removeContainer();
+  if (scrollSettings.inputMode === "gesture") {
+    syncFullscreenVisibility();
+    return;
+  }
   const size = scrollSettings.buttonSize;
   container = document.createElement("div");
   container.setAttribute("data-nyankat-floating-scroll", "true");
@@ -662,10 +696,10 @@ function renderContainer() {
   ].join(";");
 
   container.append(
-    createButton("🔽", "아래로 자동 스크롤", () => startAutoScroll(scrollSettings.downSpeed)),
-    createButton("⬆️", "페이지 최상단으로 이동", () => scrollPageTo(0)),
-    createButton("⏬", "빠르게 아래로 자동 스크롤", () => startAutoScroll(scrollSettings.fastDownSpeed)),
-    createButton("⬇️", "페이지 95% 지점으로 이동", () => scrollPageTo(getMaxScrollTop() * 0.95))
+    createButton("🔽", "아래로 자동 스크롤", () => runScrollAction("slow")),
+    createButton("⬆️", "페이지 최상단으로 이동", () => runScrollAction("top")),
+    createButton("⏬", "빠르게 아래로 자동 스크롤", () => runScrollAction("fast")),
+    createButton("⬇️", "페이지 95% 지점으로 이동", () => runScrollAction("nearBottom"))
   );
   if (scrollSettings.showPositionHandle) container.append(createPositionHandle());
 

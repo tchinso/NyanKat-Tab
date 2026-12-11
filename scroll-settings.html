@@ -21,38 +21,65 @@
         <article class="settings-card">
           <label class="checkbox-label">
             <input id="enabled" type="checkbox">
-            <span>자동 스크롤 버튼 사용</span>
+            <span>자동 스크롤 사용</span>
           </label>
 
-          <div id="scrollControls" class="control-grid">
-            <label class="checkbox-label position-handle-control">
-              <input id="showPositionHandle" type="checkbox">
-              <span>위치 조절 핸들 표시</span>
-            </label>
+          <div id="scrollControls">
             <label>
-              <span>버튼 크기</span>
-              <input id="buttonSize" type="number" min="20" max="140" step="1">
+              <span>조작 방식</span>
+              <select id="inputMode">
+                <option value="button">화면 버튼</option>
+                <option value="gesture">우클릭 제스처</option>
+              </select>
             </label>
-            <label>
-              <span>불투명도 (0~1)</span>
-              <input id="opacity" type="number" min="0" max="1" step="0.05">
-            </label>
-            <label>
-              <span>일반 스크롤 속도</span>
-              <input id="downSpeed" type="number" min="0.25" max="80" step="0.25">
-            </label>
-            <label>
-              <span>빠른 스크롤 속도</span>
-              <input id="fastDownSpeed" type="number" min="0.25" max="80" step="0.25">
-            </label>
+            <div id="buttonControls" class="control-grid">
+              <label class="checkbox-label position-handle-control">
+                <input id="showPositionHandle" type="checkbox">
+                <span>위치 조절 핸들 표시</span>
+              </label>
+              <label>
+                <span>버튼 크기</span>
+                <input id="buttonSize" type="number" min="20" max="140" step="1">
+              </label>
+              <label>
+                <span>불투명도 (0~1)</span>
+                <input id="opacity" type="number" min="0" max="1" step="0.05">
+              </label>
+              <p class="hint full-row">⬆️ 버튼은 최상단으로, ⬇️ 버튼은 페이지의 95% 지점으로 이동합니다. 가운데 빨간 핸들을 드래그하면 버튼 위치를 바꿀 수 있습니다.</p>
+            </div>
+            <div id="gestureControls" class="control-grid" hidden>
+              <p class="hint full-row">오른쪽 버튼을 누른 채 위로 그으면 페이지 최상단으로 이동합니다. 아래로 그을 때는 다음 거리부터 동작이 바뀝니다. 원하는 동작이 표시되면 버튼을 놓으세요.</p>
+              <label>
+                <span>조금 ↓ · 천천히 (px)</span>
+                <input id="gestureShort" type="number" min="1" step="1" required aria-describedby="distanceError">
+              </label>
+              <label>
+                <span>중간 ↓ · 빠르게 (px)</span>
+                <input id="gestureMedium" type="number" min="2" step="1" required aria-describedby="distanceError">
+              </label>
+              <label>
+                <span>많이 ↓ · 95%로 이동 (px)</span>
+                <input id="gestureLong" type="number" min="3" step="1" required aria-describedby="distanceError">
+              </label>
+              <p id="distanceError" class="full-row" role="alert" hidden>거리는 1 이상의 정수로, 조금 &lt; 중간 &lt; 많이 순서가 되도록 입력하세요.</p>
+              <p class="hint full-row">기본 메뉴가 우클릭 한 번으로 열리지 않는 환경에서는 오른쪽 버튼을 빠르게 두 번 클릭하세요.</p>
+            </div>
+            <div class="control-grid">
+              <label>
+                <span>일반 스크롤 속도</span>
+                <input id="downSpeed" type="number" min="0.25" max="80" step="0.25">
+              </label>
+              <label>
+                <span>빠른 스크롤 속도</span>
+                <input id="fastDownSpeed" type="number" min="0.25" max="80" step="0.25">
+              </label>
+            </div>
           </div>
-
-          <p class="hint">버튼은 화면 오른쪽 중앙에 2×2로 표시됩니다. 가운데 빨간 동그라미를 드래그하면 위치를 조정할 수 있습니다. ⬆️는 최상단, ⬇️는 페이지 95% 지점으로 이동합니다.</p>
         </article>
       </section>
 
       <section class="settings-section" aria-labelledby="disabledSitesTitle">
-        <h2 id="disabledSitesTitle">스크롤 버튼 제외 사이트</h2>
+        <h2 id="disabledSitesTitle">자동 스크롤 제외 사이트</h2>
         <label class="textarea-label" for="disabledSites">
           <span>한 줄에 사이트 주소 하나씩 입력하세요.</span>
           <textarea id="disabledSites" rows="8" placeholder="example.com&#10;sub.example.com"></textarea>
@@ -62,6 +89,7 @@
 
     <footer id="status" aria-live="polite">저장됨</footer>
     <script src="floating-scroll-sites.js"></script>
+    <script src="floating-scroll-preferences.js"></script>
     <script src="scroll-settings.js"></script>
   </body>
 </html>

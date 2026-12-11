@@ -45,6 +45,7 @@ function harness(syncData = {}, localData = {}, options = {}) {
   vm.runInNewContext(read("subtitle-postprocess.js"), context);
   vm.runInNewContext(read("subtitle-glossary.js"), context);
   vm.runInNewContext(read("floating-scroll-sites.js"), context);
+  vm.runInNewContext(read("floating-scroll-preferences.js"), context);
   vm.runInNewContext(read("settings-transfer.js"), context);
   return { transfer: window.NyanKatSettingsTransfer, sync, local, writes, style: window.NyanKatSubtitleStyle };
 }
@@ -157,6 +158,23 @@ test("import preserves the receiving PC font while applying other subtitle style
   assert.equal(destination.local.subtitleStyle.fontSize, 70);
   assert.equal(destination.sync.sendZeroOnYouTube, true);
   assert.equal(destination.sync.enableDragHoverTranslation, false);
+});
+
+test("gesture settings round-trip and older backups use button controls", async () => {
+  const gestureDistances = { short: 8, medium: 55, long: 132 };
+  const source = harness({ floatingScrollSettings: { inputMode: "gesture", gestureDistances } });
+  const file = await source.transfer.buildExport();
+  const destination = harness();
+  await destination.transfer.applyImport(destination.transfer.parseImport(JSON.stringify(file)));
+  assert.equal(destination.sync.floatingScrollSettings.inputMode, "gesture");
+  assert.deepEqual(destination.sync.floatingScrollSettings.gestureDistances, gestureDistances);
+  delete file.sync.floatingScrollSettings.inputMode;
+  delete file.sync.floatingScrollSettings.gestureDistances;
+  const legacy = destination.transfer.parseImport(JSON.stringify(file)).sync.floatingScrollSettings;
+  assert.equal(legacy.inputMode, "button");
+  assert.deepEqual(plain(legacy.gestureDistances), { short: 24, medium: 100, long: 220 });
+  file.sync.floatingScrollSettings.gestureDistances = { short: 8, medium: 8, long: 30 };
+  assert.throws(() => destination.transfer.parseImport(JSON.stringify(file)), /제스처 거리/);
 });
 
 test("position handle visibility transfers and older backups default to visible", async () => {

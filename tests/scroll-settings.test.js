@@ -15,11 +15,16 @@ function harness(initial = {}) {
   let failWrite = false;
   let heldWrite = null;
   const waitingWrites = [];
-  for (const id of ["enabled", "showPositionHandle", "buttonSize", "opacity", "downSpeed", "fastDownSpeed", "disabledSites", "scrollControls", "status"]) {
+  const controlIds = [
+    "inputMode", "showPositionHandle", "buttonSize", "opacity", "downSpeed", "fastDownSpeed",
+    "gestureShort", "gestureMedium", "gestureLong"
+  ];
+  for (const id of [...controlIds, "enabled", "disabledSites", "scrollControls", "status",
+    "buttonControls", "gestureControls", "distanceError"]) {
     elements.set(id, { id, value: "", listeners: {}, addEventListener(type, fn) { this.listeners[type] = fn; } });
   }
   elements.get("scrollControls").querySelectorAll = () =>
-    ["showPositionHandle", "buttonSize", "opacity", "downSpeed", "fastDownSpeed"].map(id => elements.get(id));
+    controlIds.map(id => elements.get(id));
   const chrome = { storage: { sync: {
     get(defaults, callback) {
       const result = structuredClone({ ...defaults, ...stored });
@@ -41,7 +46,7 @@ function harness(initial = {}) {
       clearTimeout(id) { timers.delete(id); }
     }
   });
-  for (const filename of ["floating-scroll-sites.js", "scroll-settings.js"]) {
+  for (const filename of ["floating-scroll-sites.js", "floating-scroll-preferences.js", "scroll-settings.js"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "..", filename), "utf8"), context, { filename });
   }
   function change(id, value) {
@@ -107,6 +112,44 @@ test("editing exclusions does not overwrite scroll settings from another page", 
   assert.deepEqual(h.stored.floatingScrollSettings, { enabled: false, downSpeed: 19 });
   assert.deepEqual(h.stored.floatingScrollDisabledSites, ["example.com", "example.org"]);
   assert.deepEqual(Object.keys(h.writes[0]), ["floatingScrollDisabledSites"]);
+});
+
+test("fresh installs start in gesture mode", () => {
+  assert.equal(harness().elements.get("inputMode").value, "gesture");
+});
+
+test("legacy settings start in button mode and switching modes retains both sets of controls", async () => {
+  const h = harness({ floatingScrollSettings: { buttonSize: 50 } });
+  assert.equal(h.elements.get("inputMode").value, "button");
+  assert.equal(h.elements.get("gestureControls").hidden, true);
+  h.change("inputMode", "gesture");
+  assert.equal(h.elements.get("buttonControls").hidden, true);
+  assert.equal(h.elements.get("gestureControls").hidden, false);
+  h.change("gestureMedium", 120);
+  await h.flush();
+  assert.equal(h.stored.floatingScrollSettings.buttonSize, 50);
+  assert.equal(h.stored.floatingScrollSettings.inputMode, "gesture");
+  assert.deepEqual(h.stored.floatingScrollSettings.gestureDistances, { short: 24, medium: 120, long: 220 });
+  const reopened = harness(h.stored);
+  assert.equal(reopened.elements.get("gestureMedium").value, "120");
+  reopened.change("inputMode", "button");
+  await reopened.flush();
+  assert.equal(reopened.stored.floatingScrollSettings.gestureDistances.medium, 120);
+});
+
+test("incomplete or overlapping thresholds are saved only after the full set is valid", async () => {
+  const h = harness();
+  h.change("gestureShort", "");
+  await h.flush();
+  assert.equal(h.writes.length, 0);
+  assert.equal(h.elements.get("distanceError").hidden, false);
+  h.change("gestureShort", 100);
+  await h.flush();
+  assert.equal(h.writes.length, 0);
+  h.change("gestureMedium", 140);
+  await h.flush();
+  assert.equal(h.elements.get("distanceError").hidden, true);
+  assert.deepEqual(h.stored.floatingScrollSettings.gestureDistances, { short: 100, medium: 140, long: 220 });
 });
 
 test("overlapping scroll saves merge into the preceding completed write", async () => {

@@ -1,6 +1,7 @@
 "use strict";
 
 importScripts("speech-background.js");
+importScripts("floating-scroll-preferences.js");
 importScripts("subtitle-translation-cache.js");
 importScripts("mengzhan-baidu-background.js");
 
@@ -14,6 +15,8 @@ const DEFAULT_SETTINGS = {
   mengzhanBaiduEnabled: true,
   floatingScrollSettings: {
     enabled: true,
+    inputMode: "gesture",
+    gestureDistances: NyanKatScrollPreferences.DEFAULT_GESTURE_DISTANCES,
     showPositionHandle: true,
     downSpeed: 7.5,
     fastDownSpeed: 45,
@@ -123,7 +126,7 @@ function recreateContextMenus() {
     chrome.contextMenus.create({
       id: CONTEXT_MENU_DISABLE_SCROLL_SITE_ID,
       parentId: CONTEXT_MENU_ROOT_ID,
-      title: "이 사이트에서 스크롤 버튼 숨기기",
+      title: "이 사이트에서 자동 스크롤 끄기",
       contexts: PAGE_CONTEXTS,
       documentUrlPatterns: WEB_DOCUMENT_PATTERNS
     });
@@ -131,7 +134,7 @@ function recreateContextMenus() {
     chrome.contextMenus.create({
       id: CONTEXT_MENU_ENABLE_SCROLL_SITE_ID,
       parentId: CONTEXT_MENU_ROOT_ID,
-      title: "이 사이트에서 스크롤 버튼 허용",
+      title: "이 사이트에서 자동 스크롤 허용",
       contexts: PAGE_CONTEXTS,
       documentUrlPatterns: WEB_DOCUMENT_PATTERNS
     });

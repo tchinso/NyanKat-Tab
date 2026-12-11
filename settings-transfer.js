@@ -12,6 +12,8 @@
     mengzhanBaiduEnabled: true,
     floatingScrollSettings: {
       enabled: true,
+      inputMode: "gesture",
+      gestureDistances: NyanKatScrollPreferences.DEFAULT_GESTURE_DISTANCES,
       showPositionHandle: true,
       downSpeed: 7.5,
       fastDownSpeed: 45,
@@ -64,8 +66,17 @@
   function readScrollSettings(input) {
     if (!record(input)) invalid("스크롤 설정");
     const defaults = DEFAULT_SYNC.floatingScrollSettings;
-    const result = { ...defaults, position: { ...defaults.position } };
+    const result = { ...defaults, inputMode: "button", position: { ...defaults.position } };
     if (own(input, "enabled")) result.enabled = checkBoolean(input.enabled, "스크롤 사용");
+    if (own(input, "inputMode")) {
+      if (!["button", "gesture"].includes(input.inputMode)) invalid("스크롤 조작 방식");
+      result.inputMode = input.inputMode;
+    }
+    if (own(input, "gestureDistances")) {
+      if (!NyanKatScrollPreferences.isValidGestureDistances(input.gestureDistances)) invalid("제스처 거리");
+      const { short, medium, long } = input.gestureDistances;
+      result.gestureDistances = { short, medium, long };
+    }
     if (own(input, "showPositionHandle")) result.showPositionHandle = checkBoolean(input.showPositionHandle, "스크롤 위치 조정 버튼 표시");
     for (const [key, min, max] of [
       ["downSpeed", 0.25, 80], ["fastDownSpeed", 0.25, 80],

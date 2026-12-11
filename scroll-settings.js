@@ -2,6 +2,8 @@
 
 const DEFAULT_SCROLL_SETTINGS = {
   enabled: true,
+  inputMode: "gesture",
+  gestureDistances: NyanKatScrollPreferences.DEFAULT_GESTURE_DISTANCES,
   showPositionHandle: true,
   buttonSize: 72,
   opacity: 0.2,
@@ -30,6 +32,15 @@ const DEFAULT_SETTINGS = {
 };
 
 const enabledInput = document.querySelector("#enabled");
+const inputModeSelect = document.querySelector("#inputMode");
+const buttonControls = document.querySelector("#buttonControls");
+const gestureControls = document.querySelector("#gestureControls");
+const distanceError = document.querySelector("#distanceError");
+const distanceInputs = {
+  short: document.querySelector("#gestureShort"),
+  medium: document.querySelector("#gestureMedium"),
+  long: document.querySelector("#gestureLong")
+};
 const showPositionHandleInput = document.querySelector("#showPositionHandle");
 const buttonSizeInput = document.querySelector("#buttonSize");
 const opacityInput = document.querySelector("#opacity");
@@ -61,6 +72,8 @@ function clampNumber(value, min, max, fallback) {
 function normalizeScrollSettings(value) {
   return {
     enabled: !value || value.enabled !== false,
+    inputMode: NyanKatScrollPreferences.normalizeInputMode(value?.inputMode),
+    gestureDistances: NyanKatScrollPreferences.normalizeGestureDistances(value?.gestureDistances),
     showPositionHandle: !value || value.showPositionHandle !== false,
     buttonSize: clampNumber(value && value.buttonSize, 20, 140, DEFAULT_SCROLL_SETTINGS.buttonSize),
     opacity: clampNumber(value && value.opacity, 0, 1, DEFAULT_SCROLL_SETTINGS.opacity),
@@ -103,14 +116,21 @@ function setStatus(text) {
 }
 
 function setControlsEnabled(enabled) {
-  for (const control of scrollControls.querySelectorAll("input")) {
+  for (const control of scrollControls.querySelectorAll("input, select")) {
     control.disabled = !enabled;
   }
+}
+
+function showModeControls() {
+  const gestures = inputModeSelect.value === "gesture";
+  buttonControls.hidden = gestures;
+  gestureControls.hidden = !gestures;
 }
 
 function collectSettings() {
   return normalizeScrollSettings({
     enabled: enabledInput.checked,
+    inputMode: inputModeSelect.value,
     showPositionHandle: showPositionHandleInput.checked,
     buttonSize: buttonSizeInput.value,
     opacity: opacityInput.value,
@@ -123,7 +143,18 @@ function collectSettings() {
 function saveSoon(event) {
   if (event.target === disabledSitesInput) {
     pendingSites = normalizeDisabledSites(disabledSitesInput.value);
+  } else if (Object.values(distanceInputs).includes(event.target)) {
+    const distances = Object.fromEntries(
+      Object.entries(distanceInputs).map(([key, input]) => [key, Number(input.value)])
+    );
+    distanceError.hidden = NyanKatScrollPreferences.isValidGestureDistances(distances);
+    if (!distanceError.hidden) {
+      delete pendingSettings.gestureDistances;
+      return;
+    }
+    pendingSettings.gestureDistances = distances;
   } else {
+    if (event.target === inputModeSelect) showModeControls();
     const key = event.target.id;
     const settings = collectSettings();
     if (Object.hasOwn(settings, key) && key !== "position") pendingSettings[key] = settings[key];
@@ -163,6 +194,11 @@ function render(settings, disabledSites) {
   const normalizedSettings = normalizeScrollSettings(settings);
   position = normalizedSettings.position;
   enabledInput.checked = normalizedSettings.enabled;
+  inputModeSelect.value = normalizedSettings.inputMode;
+  for (const [key, input] of Object.entries(distanceInputs)) {
+    input.value = String(normalizedSettings.gestureDistances[key]);
+  }
+  showModeControls();
   showPositionHandleInput.checked = normalizedSettings.showPositionHandle;
   buttonSizeInput.value = String(normalizedSettings.buttonSize);
   opacityInput.value = String(normalizedSettings.opacity);
