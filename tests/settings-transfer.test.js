@@ -96,7 +96,7 @@ test("export includes all persistent settings and omits a PC-installed subtitle 
   assert.equal(exported.schemaVersion, 1);
   assert.deepEqual(Object.keys(exported.sync).sort(), [
     "disableNewTabFavoritesRedirect", "enableDragHoverTranslation", "enableKoneBase64AutoDecode",
-    "floatingScrollDisabledSites", "floatingScrollSettings", "linkPreviewSettings", "mengzhanBaiduEnabled", "sendZeroOnYouTube"
+    "floatingScrollDisabledSites", "floatingScrollGestureDisabledSites", "floatingScrollSettings", "linkPreviewSettings", "mengzhanBaiduEnabled", "sendZeroOnYouTube"
   ].sort());
   assert.equal(exported.sync.mengzhanBaiduEnabled, true);
   assert.equal(exported.sync.enableDragHoverTranslation, true);
@@ -161,7 +161,7 @@ test("import preserves the receiving PC font while applying other subtitle style
 });
 
 test("gesture settings round-trip and older backups use button controls", async () => {
-  const gestureDistances = { short: 8, medium: 55, long: 132 };
+  const gestureDistances = { upShort: 4, upLong: 90, short: 8, medium: 55, long: 132 };
   const source = harness({ floatingScrollSettings: { inputMode: "gesture", gestureDistances } });
   const file = await source.transfer.buildExport();
   const destination = harness();
@@ -172,9 +172,29 @@ test("gesture settings round-trip and older backups use button controls", async 
   delete file.sync.floatingScrollSettings.gestureDistances;
   const legacy = destination.transfer.parseImport(JSON.stringify(file)).sync.floatingScrollSettings;
   assert.equal(legacy.inputMode, "button");
-  assert.deepEqual(plain(legacy.gestureDistances), { short: 24, medium: 100, long: 220 });
+  assert.deepEqual(plain(legacy.gestureDistances), { upShort: 6, upLong: 150, short: 24, medium: 150, long: 330 });
+  file.sync.floatingScrollSettings.gestureDistances = { short: 8, medium: 55, long: 132 };
+  assert.deepEqual(plain(destination.transfer.parseImport(JSON.stringify(file)).sync.floatingScrollSettings.gestureDistances),
+    { upShort: 6, upLong: 150, short: 8, medium: 55, long: 132 });
+  file.sync.floatingScrollSettings.gestureDistances.upShort = 4;
+  assert.throws(() => destination.transfer.parseImport(JSON.stringify(file)), /제스처 거리/);
   file.sync.floatingScrollSettings.gestureDistances = { short: 8, medium: 8, long: 30 };
   assert.throws(() => destination.transfer.parseImport(JSON.stringify(file)), /제스처 거리/);
+});
+
+test("button and gesture exclusions round-trip separately and older backups preserve gesture exclusions", async () => {
+  const source = harness({ floatingScrollDisabledSites: ["button.example"], floatingScrollGestureDisabledSites: ["gesture.example"] });
+  const file = await source.transfer.buildExport();
+  const destination = harness();
+  await destination.transfer.applyImport(destination.transfer.parseImport(JSON.stringify(file)));
+  assert.deepEqual(destination.sync.floatingScrollDisabledSites, ["button.example"]);
+  assert.deepEqual(destination.sync.floatingScrollGestureDisabledSites, ["gesture.example"]);
+  delete file.sync.floatingScrollGestureDisabledSites;
+  destination.sync.floatingScrollGestureDisabledSites = ["local.example"];
+  await destination.transfer.applyImport(destination.transfer.parseImport(JSON.stringify(file)));
+  assert.deepEqual(destination.sync.floatingScrollGestureDisabledSites, ["local.example"]);
+  file.sync.floatingScrollGestureDisabledSites = ["https://invalid.example/"];
+  assert.throws(() => destination.transfer.parseImport(JSON.stringify(file)), /제외 사이트/);
 });
 
 test("position handle visibility transfers and older backups default to visible", async () => {

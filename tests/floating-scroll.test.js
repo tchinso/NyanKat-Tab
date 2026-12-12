@@ -335,16 +335,16 @@ test("the floating button hides during native video fullscreen and returns on ex
   assert.equal(page.button().style.display, "grid");
 });
 
-function rightPointer(page, type, y, x = 100) {
+function rightPointer(page, type, y, x = 100, target = page.body) {
   return page.window.dispatch(type, {
-    target: page.body, clientX: x, clientY: y, pointerId: 1, pointerType: "mouse",
+    target, clientX: x, clientY: y, pointerId: 1, pointerType: "mouse",
     button: type === "pointermove" ? -1 : 2, buttons: type === "pointerup" ? 0 : 2
   });
 }
 
 test("custom gesture boundaries preview and execute each action, with ordinary right clicks preserved", () => {
   const page = makePage("https://example.com", {
-    floatingScrollSettings: { inputMode: "gesture", gestureDistances: { short: 35, medium: 70, long: 140 } }
+    floatingScrollSettings: { inputMode: "gesture", gestureDistances: { upShort: 10, upLong: 90, short: 35, medium: 70, long: 140 } }
   });
   page.documentScroll(20000);
   assert.equal(page.button(), null);
@@ -379,9 +379,15 @@ test("custom gesture boundaries preview and execute each action, with ordinary r
   assert.equal(page.scrolls.at(-1).top, (20000 - 720) * 0.95);
 
   begin();
+  move(-9);
+  assert.equal(preview(), undefined);
+  move(-10);
+  assert.match(preview(), /천천히 위로/);
   move(-35);
+  assert.match(preview(), /천천히 위로/);
+  move(-90);
   assert.match(preview(), /최상단/);
-  release(-35);
+  release(-90);
   assert.equal(page.scrolls.at(-1).top, 0);
   begin();
   release(0);
@@ -403,7 +409,7 @@ test("switching modes or excluding the current site during a stroke cancels the 
   page.updateSettings({ floatingScrollSettings: settings });
   for (const change of [
     { floatingScrollSettings: { inputMode: "button" } },
-    { floatingScrollDisabledSites: ["example.com"] }
+    { floatingScrollGestureDisabledSites: ["example.com"] }
   ]) {
     page.updateSettings({ floatingScrollSettings: settings });
     assert.equal(page.button(), null);
@@ -415,6 +421,64 @@ test("switching modes or excluding the current site during a stroke cancels the 
     assert.ok(!page.document.documentElement.children.some(child => child.shadow));
     assert.equal(Boolean(page.button()), Boolean(change.floatingScrollSettings));
   }
+});
+
+test("gesture and button exclusions apply independently, including while switching modes", () => {
+  const page = makePage("https://accounts.google.com", { floatingScrollSettings: { inputMode: "gesture" } });
+  page.documentScroll(20000);
+  rightPointer(page, "pointerdown", 200);
+  rightPointer(page, "pointermove", 550);
+  assert.ok(page.document.documentElement.children.some(child => child.shadow));
+  page.updateSettings({ floatingScrollDisabledSites: ["accounts.google.com", "other.example"] });
+  rightPointer(page, "pointerup", 550);
+  assert.equal(page.scrolls.length, 1, "editing button exclusions does not cancel a gesture");
+  page.updateSettings({ floatingScrollSettings: { inputMode: "button" } });
+  assert.equal(page.button(), null, "existing button exclusions are retained");
+  page.updateSettings({ floatingScrollDisabledSites: [] });
+  assert.ok(page.button());
+  page.updateSettings({ floatingScrollGestureDisabledSites: ["accounts.google.com"] });
+  assert.ok(page.button(), "gesture exclusions do not hide the button");
+  page.updateSettings({ floatingScrollSettings: { inputMode: "gesture" } });
+  rightPointer(page, "pointerdown", 200);
+  rightPointer(page, "pointermove", 550);
+  rightPointer(page, "pointerup", 550);
+  assert.equal(page.scrolls.length, 1, "the separate gesture exclusion disables the gesture");
+  page.updateSettings({ floatingScrollGestureDisabledSites: [] });
+  rightPointer(page, "pointerdown", 200);
+  rightPointer(page, "pointerup", 550);
+  assert.equal(page.scrolls.length, 2);
+});
+
+test("short upward gestures use the normal downward speed on pages and nested scrollers", () => {
+  const page = makePage("https://example.com", { floatingScrollSettings: { inputMode: "gesture", downSpeed: 1.25 } });
+  page.documentScroll(20000, true);
+  page.window.scrollTo({ top: 1000, behavior: "instant" });
+  rightPointer(page, "pointerdown", 200);
+  rightPointer(page, "pointerup", 194);
+  page.runFrames(8);
+  const upwardDistance = 1000 - page.window.scrollY;
+  assert.ok(upwardDistance >= 9 && upwardDistance <= 10);
+  page.window.dispatch("keydown");
+  const beforeDown = page.window.scrollY;
+  rightPointer(page, "pointerdown", 200);
+  rightPointer(page, "pointerup", 224);
+  page.runFrames(8);
+  const downwardDistance = page.window.scrollY - beforeDown;
+  assert.ok(Math.abs(upwardDistance - downwardDistance) <= 1);
+
+  page.window.dispatch("keydown");
+  const scroller = new FakeElement("div", { left: 0, top: 0, width: 800, height: 500 });
+  scroller.scrollHeight = 5000;
+  scroller.scrollTop = 500;
+  scroller.style = { overflowY: "auto", scrollBehavior: "smooth" };
+  page.body.append(scroller);
+  const documentTop = page.window.scrollY;
+  rightPointer(page, "pointerdown", 200, 100, scroller);
+  rightPointer(page, "pointerup", 194, 100, scroller);
+  page.runFrames(8);
+  assert.ok(Math.abs(500 - scroller.scrollTop - upwardDistance) <= 1);
+  assert.equal(page.window.scrollY, documentTop);
+  assert.ok(scroller.scrollRequests.every(request => request.behavior === "instant"));
 });
 
 test("an early contextmenu allows a second plain right click and supports a following gesture", () => {
@@ -431,8 +495,8 @@ test("an early contextmenu allows a second plain right click and supports a foll
 
   rightPointer(page, "pointerdown", 200);
   assert.ok(menu());
-  rightPointer(page, "pointermove", 500);
-  rightPointer(page, "pointerup", 500);
+  rightPointer(page, "pointermove", 550);
+  rightPointer(page, "pointerup", 550);
   assert.equal(page.scrolls.length, 1);
   assert.equal(page.scrolls[0].top, (20000 - 720) * 0.95);
 });
@@ -441,26 +505,26 @@ test("fullscreen and Escape clear an in-progress stroke and leave subsequent ges
   const page = makePage("https://example.com", { floatingScrollSettings: { inputMode: "gesture" } });
   page.documentScroll(20000);
   const overlay = () => page.document.documentElement.children.some(child => child.shadow);
-  const drag = () => { rightPointer(page, "pointerdown", 200); rightPointer(page, "pointermove", 500); };
+  const drag = () => { rightPointer(page, "pointerdown", 200); rightPointer(page, "pointermove", 550); };
   drag();
   assert.ok(overlay());
   page.window.dispatch("keydown", { key: "Escape" });
-  rightPointer(page, "pointerup", 500);
+  rightPointer(page, "pointerup", 550);
   assert.ok(!overlay());
   drag();
   assert.ok(overlay());
   page.document.fullscreenElement = new FakeElement("video");
   page.document.dispatch("fullscreenchange");
-  rightPointer(page, "pointerup", 500);
+  rightPointer(page, "pointerup", 550);
   assert.ok(!overlay());
   drag();
   assert.ok(!overlay(), "no stroke starts in fullscreen");
-  rightPointer(page, "pointerup", 500);
+  rightPointer(page, "pointerup", 550);
   assert.equal(page.scrolls.length, 0);
   page.document.fullscreenElement = null;
   page.document.dispatch("fullscreenchange");
   drag();
-  rightPointer(page, "pointerup", 500);
+  rightPointer(page, "pointerup", 550);
   assert.equal(page.scrolls.length, 1);
 });
 

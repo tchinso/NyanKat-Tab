@@ -32,7 +32,12 @@ function harness(now = Date.now()) {
     },
     set(values) { Object.assign(stored, values); return Promise.resolve(); }
   };
-  const sync = { get(_keys, callback) { callback({}); }, set() {}, remove() {} };
+  const synced = {};
+  const sync = {
+    get(keys, callback) { callback(Array.isArray(keys) ? { ...synced } : { ...keys, ...synced }); },
+    set(values) { Object.assign(synced, JSON.parse(JSON.stringify(values))); },
+    remove() {}
+  };
   const chrome = {
     runtime: {
       id: "extension", getURL: part => "chrome-extension://extension/" + part,
@@ -92,7 +97,7 @@ function harness(now = Date.now()) {
   }
 
   return {
-    chrome, dispatch, connect, pendingReads, scanRequests, tabUpdates, openedUrls, stored, local,
+    chrome, dispatch, connect, pendingReads, scanRequests, tabUpdates, openedUrls, stored, local, synced,
     setNow(time) { now = time; },
     get readCount() { return readCount; }
   };
@@ -150,6 +155,33 @@ test("fallback navigation ignores canceled and superseded page loads", () => {
   assert.equal(h.tabUpdates[0].options.url, "https://12tw.pages.dev/");
 });
 
+test("context menu changes exclusions for the current mode without modifying the other list", () => {
+  const h = harness();
+  h.synced.floatingScrollSettings = { inputMode: "gesture" };
+  h.synced.floatingScrollDisabledSites = ["button.example"];
+  const click = menuItemId => h.chrome.contextMenus.onClicked.emit({ menuItemId, pageUrl: "https://example.com/path" }, { id: 1 });
+  click("nyankat-disable-scroll-site");
+  assert.deepEqual(h.synced.floatingScrollGestureDisabledSites, ["example.com"]);
+  assert.deepEqual(h.synced.floatingScrollDisabledSites, ["button.example"]);
+  h.synced.floatingScrollSettings = { inputMode: "button" };
+  click("nyankat-disable-scroll-site");
+  assert.deepEqual(h.synced.floatingScrollDisabledSites, ["button.example", "example.com"]);
+  click("nyankat-enable-scroll-site");
+  assert.deepEqual(h.synced.floatingScrollDisabledSites, ["button.example"]);
+  assert.deepEqual(h.synced.floatingScrollGestureDisabledSites, ["example.com"]);
+});
+
+test("upgrading keeps existing button exclusions and adds an empty gesture list", () => {
+  const h = harness();
+  const distances = { short: 30, medium: 100, long: 220 };
+  h.synced.floatingScrollSettings = { inputMode: "gesture", gestureDistances: distances };
+  h.synced.floatingScrollDisabledSites = ["button.example"];
+  h.chrome.runtime.onInstalled.emit({ reason: "update" });
+  assert.deepEqual(h.synced.floatingScrollDisabledSites, ["button.example"]);
+  assert.deepEqual(h.synced.floatingScrollGestureDisabledSites, []);
+  assert.deepEqual(h.synced.floatingScrollSettings.gestureDistances, distances);
+});
+
 test("a disconnected status page cannot block updates to other open pages", async () => {
   const h = harness();
   const initialGet = h.dispatch({ type: "nyankat-kio-download-get-stats" });
@@ -179,9 +211,9 @@ function openSubtitleSearch(h) {
   });
 }
 
-test("online subtitle search reopens verification at the ten-month anniversary", async () => {
+test("online subtitle search reopens verification at the three-month anniversary", async () => {
   const firstVisit = Date.UTC(2026, 0, 31, 14);
-  const expiration = Date.UTC(2026, 10, 30, 14);
+  const expiration = Date.UTC(2026, 3, 30, 14);
   const h = harness(firstVisit);
   const responses = await Promise.all([openSubtitleSearch(h), openSubtitleSearch(h)]);
   assert.ok(responses.every(response => response.ok));

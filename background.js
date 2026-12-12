@@ -24,6 +24,7 @@ const DEFAULT_SETTINGS = {
     opacity: 0.2,
     position: { x: 1, y: 0.5 }
   },
+  floatingScrollGestureDisabledSites: [],
   floatingScrollDisabledSites: [
     "12tw.pages.dev",
     "accounts.google.com",
@@ -126,7 +127,7 @@ function recreateContextMenus() {
     chrome.contextMenus.create({
       id: CONTEXT_MENU_DISABLE_SCROLL_SITE_ID,
       parentId: CONTEXT_MENU_ROOT_ID,
-      title: "이 사이트에서 자동 스크롤 끄기",
+      title: "이 사이트에서 현재 방식의 자동 스크롤 끄기",
       contexts: PAGE_CONTEXTS,
       documentUrlPatterns: WEB_DOCUMENT_PATTERNS
     });
@@ -134,7 +135,7 @@ function recreateContextMenus() {
     chrome.contextMenus.create({
       id: CONTEXT_MENU_ENABLE_SCROLL_SITE_ID,
       parentId: CONTEXT_MENU_ROOT_ID,
-      title: "이 사이트에서 자동 스크롤 허용",
+      title: "이 사이트에서 현재 방식의 자동 스크롤 허용",
       contexts: PAGE_CONTEXTS,
       documentUrlPatterns: WEB_DOCUMENT_PATTERNS
     });
@@ -153,41 +154,24 @@ function getHostFromUrl(url) {
   }
 }
 
-function addFloatingScrollDisabledSite(host) {
+function updateFloatingScrollDisabledSite(host, disabled) {
   const normalizedHost = normalizeHost(host);
   if (!normalizedHost) {
     return;
   }
 
   chrome.storage.sync.get(DEFAULT_SETTINGS, (settings) => {
-    const sites = Array.isArray(settings.floatingScrollDisabledSites)
-      ? settings.floatingScrollDisabledSites.map(normalizeHost).filter(Boolean)
+    const key = NyanKatScrollPreferences.normalizeInputMode(settings.floatingScrollSettings?.inputMode) === "gesture"
+      ? "floatingScrollGestureDisabledSites" : "floatingScrollDisabledSites";
+    const sites = Array.isArray(settings[key])
+      ? settings[key].map(normalizeHost).filter(Boolean)
       : [];
 
-    if (sites.includes(normalizedHost)) {
+    if (disabled && sites.includes(normalizedHost)) {
       return;
     }
-
-    chrome.storage.sync.set({
-      floatingScrollDisabledSites: [...sites, normalizedHost].sort()
-    });
-  });
-}
-
-function removeFloatingScrollDisabledSite(host) {
-  const normalizedHost = normalizeHost(host);
-  if (!normalizedHost) {
-    return;
-  }
-
-  chrome.storage.sync.get(DEFAULT_SETTINGS, (settings) => {
-    const sites = Array.isArray(settings.floatingScrollDisabledSites)
-      ? settings.floatingScrollDisabledSites.map(normalizeHost).filter(Boolean)
-      : [];
-
-    chrome.storage.sync.set({
-      floatingScrollDisabledSites: sites.filter((site) => site !== normalizedHost)
-    });
+    chrome.storage.sync.set({ [key]: disabled
+      ? [...sites, normalizedHost].sort() : sites.filter((site) => site !== normalizedHost) });
   });
 }
 
@@ -511,8 +495,8 @@ let subtitleSearchQueue = Promise.resolve();
 function subtitleSearchVerificationExpiresAt(openedAt) {
   const expires = new Date(openedAt);
   const day = expires.getUTCDate();
-  // Day zero of the following month clamps dates such as January 31 to November 30.
-  expires.setUTCMonth(expires.getUTCMonth() + 11, 0);
+  // Day zero of the following month clamps dates such as January 31 to April 30.
+  expires.setUTCMonth(expires.getUTCMonth() + 4, 0);
   expires.setUTCDate(Math.min(day, expires.getUTCDate()));
   return expires.getTime();
 }
@@ -599,12 +583,12 @@ function handleContextMenuClick(info, tab) {
   }
 
   if (info.menuItemId === CONTEXT_MENU_DISABLE_SCROLL_SITE_ID) {
-    addFloatingScrollDisabledSite(getHostFromUrl(info.pageUrl || (tab && tab.url) || ""));
+    updateFloatingScrollDisabledSite(getHostFromUrl(info.pageUrl || (tab && tab.url) || ""), true);
     return;
   }
 
   if (info.menuItemId === CONTEXT_MENU_ENABLE_SCROLL_SITE_ID) {
-    removeFloatingScrollDisabledSite(getHostFromUrl(info.pageUrl || (tab && tab.url) || ""));
+    updateFloatingScrollDisabledSite(getHostFromUrl(info.pageUrl || (tab && tab.url) || ""), false);
     return;
   }
 

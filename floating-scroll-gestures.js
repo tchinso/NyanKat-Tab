@@ -3,6 +3,7 @@
 (() => {
   const labels = {
     top: "↑ 페이지 최상단으로 이동",
+    slowUp: "↑ 천천히 위로 스크롤",
     slow: "↓ 천천히 아래로 스크롤",
     fast: "↓ 빠르게 아래로 스크롤",
     nearBottom: "↓ 페이지 95% 지점으로 이동"
@@ -10,7 +11,8 @@
 
   function getAction(dx, dy, thresholds) {
     if (Math.abs(dy) <= Math.abs(dx)) return null;
-    if (dy <= -12) return "top";
+    if (dy <= -thresholds.upLong) return "top";
+    if (dy <= -thresholds.upShort) return "slowUp";
     if (dy >= thresholds.long) return "nearBottom";
     if (dy >= thresholds.medium) return "fast";
     if (dy >= thresholds.short) return "slow";

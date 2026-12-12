@@ -1,6 +1,6 @@
 # NyanKatX3 Tab
 
-Current release: **1.8.0**.
+Current release: **1.8.1**.
 
 Chrome MV3 extension for:
 
@@ -179,7 +179,9 @@ The file picker also opens ZIP archives and text MicroDVD `.sub` files. ZIP show
 
 Floating scroll defaults are **🔽 7.5**, **⏬ 45**, and **⬇️ 95%** of the scrollable distance. Previously saved custom speeds are preserved.
 
-Open **자동 스크롤 설정 → 조작 방식** to choose **우클릭 제스처** (default for new installs) or **화면 버튼**. Hold the right mouse button and drag up to return to the top. Drag down by 24 px to start slow scrolling, 100 px to start fast scrolling, or 220 px to jump to 95%. The settings page lets you change all three distances. A line traces your drag and the on-screen label previews the action that will run on release.
+Open **자동 스크롤 설정 → 조작 방식** to choose **우클릭 제스처** (default for new installs) or **화면 버튼**. Hold the right mouse button and drag up by 6 px to scroll upward at the normal speed, or 150 px to return to the top. Drag down by 24 px to start normal scrolling, 150 px to start fast scrolling, or 330 px to jump to 95%. All five distances are configurable; previously saved downward distances are retained. A line traces your drag and the on-screen label previews the action that will run on release.
+
+Button and gesture site exclusions are managed separately. The existing exclusion list is retained for the buttons; the gesture list starts empty. The context-menu actions update the currently selected control mode, and both lists are included in settings backups.
 
 In the floating-scroll settings, **위치 조절 핸들 표시** is enabled by default to show a red circle in the center gap. Drag it to reposition the controls. It shares the scroll buttons' opacity. Thinner button backgrounds make room for the larger 24px handle while preserving the group dimensions and icon sizes.
 
@@ -207,6 +209,6 @@ The extension uses PNG files extracted directly from the supplied `.ico` icon fi
 
 ### 1.6.1 settings and reliability
 
-Translation dictionary settings, speaker/effect filters and bilingual display controls are hidden for Korean source subtitles; Korean display bypasses those filters. The sync settings can permanently hide the in-video sync menu. Its **이번 화 싱크 버튼 숨기기** action lasts until the next media source or subtitle load. Online subtitle search uses the dedicated search site only.
+Translation dictionary settings, speaker/effect filters and bilingual display controls are hidden for Korean source subtitles; Korean display bypasses those filters. The sync settings can permanently hide the in-video sync menu. Its **이번 화 싱크 버튼 숨기기** action lasts until the next media source or subtitle load. Online subtitle search opens the verification site on the first visit and again after three calendar months, and opens the search site between those visits.
 
 Release review fixed shared globals between auto-scroll and the KONE decoder, stale initial settings in link previews/hover translation/YouTube, and unused translation sessions after language changes. Large dictionaries use literal trie matching and are compiled only when their contents change.

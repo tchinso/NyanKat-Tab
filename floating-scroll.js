@@ -14,6 +14,7 @@ const FLOATING_SCROLL_DEFAULT_SETTINGS = {
     fastDownSpeed: 45,
     position: { x: 1, y: 0.5 }
   },
+  floatingScrollGestureDisabledSites: [],
   floatingScrollDisabledSites: [
     "12tw.pages.dev",
     "accounts.google.com",
@@ -37,6 +38,7 @@ const FLOATING_SCROLL_MIN_SPEED = 0.25;
 const FLOATING_SCROLL_MAX_SPEED = 80;
 
 let scrollSettings = null;
+let currentInputMode = null;
 let container = null;
 let detachGestures = null;
 let scrollFrame = 0;
@@ -353,7 +355,8 @@ function stopAutoScroll() {
 
 function startAutoScroll(speed, startElement) {
   stopAutoScroll();
-  scrollSpeed = clampNumber(speed, FLOATING_SCROLL_MIN_SPEED, FLOATING_SCROLL_MAX_SPEED, 0);
+  const magnitude = clampNumber(Math.abs(speed), FLOATING_SCROLL_MIN_SPEED, FLOATING_SCROLL_MAX_SPEED, 0);
+  scrollSpeed = Math.sign(speed) * magnitude;
   if (!scrollSpeed) {
     return;
   }
@@ -370,9 +373,9 @@ function startAutoScroll(speed, startElement) {
     const elapsed = lastFrameTime ? Math.min(100, timestamp - lastFrameTime) : 1000 / 60;
     lastFrameTime = timestamp;
     scrollAccumulator += scrollSpeed * (elapsed / (1000 / 60));
-    const scrollAmount = Math.floor(scrollAccumulator);
+    const scrollAmount = Math.trunc(scrollAccumulator);
 
-    if (scrollAmount > 0) {
+    if (scrollAmount !== 0) {
       scrollAccumulator -= scrollAmount;
       if (!scrollByAmount(scrollAmount)) {
         stopAutoScroll();
@@ -652,6 +655,7 @@ function removeGestures() {
 function runScrollAction(action, startElement) {
   if (!scrollSettings) return;
   switch (action) {
+    case "slowUp": startAutoScroll(-scrollSettings.downSpeed, startElement); break;
     case "slow": startAutoScroll(scrollSettings.downSpeed, startElement); break;
     case "fast": startAutoScroll(scrollSettings.fastDownSpeed, startElement); break;
     case "top": scrollPageTo(0); break;
@@ -710,14 +714,16 @@ function renderContainer() {
 
 function applySettings(settings) {
   const currentHost = location.href;
-  const disabledSites = normalizeDisabledSites(settings.floatingScrollDisabledSites);
+  const normalizedSettings = normalizeScrollSettings(settings.floatingScrollSettings);
+  currentInputMode = normalizedSettings.inputMode;
+  const disabledSites = normalizeDisabledSites(normalizedSettings.inputMode === "gesture"
+    ? settings.floatingScrollGestureDisabledSites : settings.floatingScrollDisabledSites);
   if (disabledSites.some((host) => matchesHost(currentHost, host))) {
     scrollSettings = null;
     renderContainer();
     return;
   }
 
-  const normalizedSettings = normalizeScrollSettings(settings.floatingScrollSettings);
   scrollSettings = normalizedSettings.enabled ? normalizedSettings : null;
   renderContainer();
 }
@@ -733,7 +739,8 @@ function refreshForPageUrl() {
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (
     areaName !== "sync" ||
-    (!changes.floatingScrollSettings && !changes.floatingScrollDisabledSites)
+    (!changes.floatingScrollSettings && currentInputMode &&
+      !(currentInputMode === "gesture" ? changes.floatingScrollGestureDisabledSites : changes.floatingScrollDisabledSites))
   ) {
     return;
   }

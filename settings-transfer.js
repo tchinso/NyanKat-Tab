@@ -21,6 +21,7 @@
       opacity: 0.2,
       position: { x: 1, y: 0.5 }
     },
+    floatingScrollGestureDisabledSites: [],
     floatingScrollDisabledSites: [
       "12tw.pages.dev", "accounts.google.com", "easysign.anyid.go.kr",
       "fav.ju.mp", "jp.pornhub.com", "kio.ac", "kmcert.com",
@@ -74,8 +75,7 @@
     }
     if (own(input, "gestureDistances")) {
       if (!NyanKatScrollPreferences.isValidGestureDistances(input.gestureDistances)) invalid("제스처 거리");
-      const { short, medium, long } = input.gestureDistances;
-      result.gestureDistances = { short, medium, long };
+      result.gestureDistances = NyanKatScrollPreferences.normalizeGestureDistances(input.gestureDistances);
     }
     if (own(input, "showPositionHandle")) result.showPositionHandle = checkBoolean(input.showPositionHandle, "스크롤 위치 조정 버튼 표시");
     for (const [key, min, max] of [
@@ -128,6 +128,7 @@
     }
     if (own(input, "floatingScrollSettings")) result.floatingScrollSettings = readScrollSettings(input.floatingScrollSettings);
     if (own(input, "floatingScrollDisabledSites")) result.floatingScrollDisabledSites = readDisabledSites(input.floatingScrollDisabledSites);
+    if (own(input, "floatingScrollGestureDisabledSites")) result.floatingScrollGestureDisabledSites = readDisabledSites(input.floatingScrollGestureDisabledSites);
     if (own(input, "linkPreviewSettings")) result.linkPreviewSettings = readLinkPreview(input.linkPreviewSettings);
     return result;
   }

@@ -17,9 +17,9 @@ function harness(initial = {}) {
   const waitingWrites = [];
   const controlIds = [
     "inputMode", "showPositionHandle", "buttonSize", "opacity", "downSpeed", "fastDownSpeed",
-    "gestureShort", "gestureMedium", "gestureLong"
+    "gestureUpShort", "gestureUpLong", "gestureShort", "gestureMedium", "gestureLong"
   ];
-  for (const id of [...controlIds, "enabled", "disabledSites", "scrollControls", "status",
+  for (const id of [...controlIds, "enabled", "disabledSites", "gestureDisabledSites", "scrollControls", "status",
     "buttonControls", "gestureControls", "distanceError"]) {
     elements.set(id, { id, value: "", listeners: {}, addEventListener(type, fn) { this.listeners[type] = fn; } });
   }
@@ -114,8 +114,13 @@ test("editing exclusions does not overwrite scroll settings from another page", 
   assert.deepEqual(Object.keys(h.writes[0]), ["floatingScrollDisabledSites"]);
 });
 
-test("fresh installs start in gesture mode", () => {
-  assert.equal(harness().elements.get("inputMode").value, "gesture");
+test("fresh installs start in gesture mode with the requested thresholds and no gesture exclusions", () => {
+  const h = harness();
+  assert.equal(h.elements.get("inputMode").value, "gesture");
+  assert.deepEqual(["gestureUpShort", "gestureUpLong", "gestureShort", "gestureMedium", "gestureLong"]
+    .map(id => h.elements.get(id).value), ["6", "150", "24", "150", "330"]);
+  assert.equal(h.elements.get("gestureDisabledSites").value, "");
+  assert.ok(h.elements.get("disabledSites").value.includes("accounts.google.com"));
 });
 
 test("legacy settings start in button mode and switching modes retains both sets of controls", async () => {
@@ -129,7 +134,7 @@ test("legacy settings start in button mode and switching modes retains both sets
   await h.flush();
   assert.equal(h.stored.floatingScrollSettings.buttonSize, 50);
   assert.equal(h.stored.floatingScrollSettings.inputMode, "gesture");
-  assert.deepEqual(h.stored.floatingScrollSettings.gestureDistances, { short: 24, medium: 120, long: 220 });
+  assert.deepEqual(h.stored.floatingScrollSettings.gestureDistances, { upShort: 6, upLong: 150, short: 24, medium: 120, long: 330 });
   const reopened = harness(h.stored);
   assert.equal(reopened.elements.get("gestureMedium").value, "120");
   reopened.change("inputMode", "button");
@@ -143,13 +148,40 @@ test("incomplete or overlapping thresholds are saved only after the full set is 
   await h.flush();
   assert.equal(h.writes.length, 0);
   assert.equal(h.elements.get("distanceError").hidden, false);
-  h.change("gestureShort", 100);
+  h.change("gestureShort", 150);
   await h.flush();
   assert.equal(h.writes.length, 0);
-  h.change("gestureMedium", 140);
+  h.change("gestureMedium", 160);
   await h.flush();
   assert.equal(h.elements.get("distanceError").hidden, true);
-  assert.deepEqual(h.stored.floatingScrollSettings.gestureDistances, { short: 100, medium: 140, long: 220 });
+  assert.deepEqual(h.stored.floatingScrollSettings.gestureDistances, { upShort: 6, upLong: 150, short: 150, medium: 160, long: 330 });
+  h.change("gestureUpShort", 150);
+  await h.flush();
+  assert.equal(h.elements.get("distanceError").hidden, false);
+  h.change("gestureUpLong", 200);
+  await h.flush();
+  assert.equal(h.stored.floatingScrollSettings.gestureDistances.upShort, 150);
+  assert.equal(h.stored.floatingScrollSettings.gestureDistances.upLong, 200);
+});
+
+test("both exclusion lists can be edited together and retried independently after a failed save", async () => {
+  const h = harness({ floatingScrollDisabledSites: ["old.example"], floatingScrollGestureDisabledSites: ["gesture.example"] });
+  h.fail();
+  h.change("disabledSites", "https://button.example/path");
+  h.change("gestureDisabledSites", "gesture.example\nhttps://another.example/test");
+  await h.flush();
+  assert.equal(h.elements.get("status").textContent, "저장 실패");
+  h.recover();
+  h.change("gestureDisabledSites", "updated.example");
+  await h.flush();
+  assert.deepEqual(h.stored.floatingScrollDisabledSites, ["button.example"]);
+  assert.deepEqual(h.stored.floatingScrollGestureDisabledSites, ["updated.example"]);
+});
+
+test("older custom downward thresholds are preserved while upward thresholds get defaults", () => {
+  const h = harness({ floatingScrollSettings: { inputMode: "gesture", gestureDistances: { short: 31, medium: 91, long: 201 } } });
+  assert.deepEqual(["gestureUpShort", "gestureUpLong", "gestureShort", "gestureMedium", "gestureLong"]
+    .map(id => h.elements.get(id).value), ["6", "150", "31", "91", "201"]);
 });
 
 test("overlapping scroll saves merge into the preceding completed write", async () => {

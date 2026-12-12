@@ -14,6 +14,7 @@ const DEFAULT_SCROLL_SETTINGS = {
 
 const DEFAULT_SETTINGS = {
   floatingScrollSettings: DEFAULT_SCROLL_SETTINGS,
+  floatingScrollGestureDisabledSites: [],
   floatingScrollDisabledSites: [
     "12tw.pages.dev",
     "accounts.google.com",
@@ -37,6 +38,8 @@ const buttonControls = document.querySelector("#buttonControls");
 const gestureControls = document.querySelector("#gestureControls");
 const distanceError = document.querySelector("#distanceError");
 const distanceInputs = {
+  upShort: document.querySelector("#gestureUpShort"),
+  upLong: document.querySelector("#gestureUpLong"),
   short: document.querySelector("#gestureShort"),
   medium: document.querySelector("#gestureMedium"),
   long: document.querySelector("#gestureLong")
@@ -47,13 +50,14 @@ const opacityInput = document.querySelector("#opacity");
 const downSpeedInput = document.querySelector("#downSpeed");
 const fastDownSpeedInput = document.querySelector("#fastDownSpeed");
 const disabledSitesInput = document.querySelector("#disabledSites");
+const gestureDisabledSitesInput = document.querySelector("#gestureDisabledSites");
 const scrollControls = document.querySelector("#scrollControls");
 const statusElement = document.querySelector("#status");
 let position = { ...DEFAULT_SCROLL_SETTINGS.position };
 let saveTimer = 0;
 let statusTimer = 0;
 let pendingSettings = {};
-let pendingSites;
+let pendingSites = {};
 let saveQueue = Promise.resolve();
 
 function normalizeHost(value) {
@@ -141,8 +145,9 @@ function collectSettings() {
 }
 
 function saveSoon(event) {
-  if (event.target === disabledSitesInput) {
-    pendingSites = normalizeDisabledSites(disabledSitesInput.value);
+  if (event.target === disabledSitesInput || event.target === gestureDisabledSitesInput) {
+    const key = event.target === disabledSitesInput ? "floatingScrollDisabledSites" : "floatingScrollGestureDisabledSites";
+    pendingSites[key] = normalizeDisabledSites(event.target.value);
   } else if (Object.values(distanceInputs).includes(event.target)) {
     const distances = Object.fromEntries(
       Object.entries(distanceInputs).map(([key, input]) => [key, Number(input.value)])
@@ -165,8 +170,8 @@ function saveSoon(event) {
       const changedSettings = pendingSettings;
       const changedSites = pendingSites;
       pendingSettings = {};
-      pendingSites = undefined;
-      if (!Object.keys(changedSettings).length && changedSites === undefined) return;
+      pendingSites = {};
+      if (!Object.keys(changedSettings).length && !Object.keys(changedSites).length) return;
       try {
         const update = {};
         if (Object.keys(changedSettings).length) {
@@ -177,20 +182,20 @@ function saveSoon(event) {
             ...normalizeScrollSettings(stored.floatingScrollSettings), ...changedSettings
           };
         }
-        if (changedSites !== undefined) update.floatingScrollDisabledSites = changedSites;
+        Object.assign(update, changedSites);
         await chrome.storage.sync.set(update);
         setStatus("저장됨");
       } catch {
         // Retain failed edits for the next attempt without replacing newer input.
         pendingSettings = { ...changedSettings, ...pendingSettings };
-        if (pendingSites === undefined) pendingSites = changedSites;
+        pendingSites = { ...changedSites, ...pendingSites };
         setStatus("저장 실패");
       }
     });
   }, 200);
 }
 
-function render(settings, disabledSites) {
+function render(settings, disabledSites, gestureDisabledSites) {
   const normalizedSettings = normalizeScrollSettings(settings);
   position = normalizedSettings.position;
   enabledInput.checked = normalizedSettings.enabled;
@@ -205,6 +210,7 @@ function render(settings, disabledSites) {
   downSpeedInput.value = String(normalizedSettings.downSpeed);
   fastDownSpeedInput.value = String(normalizedSettings.fastDownSpeed);
   disabledSitesInput.value = normalizeDisabledSites(disabledSites).join("\n");
+  gestureDisabledSitesInput.value = normalizeDisabledSites(gestureDisabledSites).join("\n");
   setControlsEnabled(normalizedSettings.enabled);
 }
 
@@ -216,7 +222,9 @@ scrollControls.addEventListener("input", saveSoon);
 scrollControls.addEventListener("change", saveSoon);
 disabledSitesInput.addEventListener("input", saveSoon);
 disabledSitesInput.addEventListener("change", saveSoon);
+gestureDisabledSitesInput.addEventListener("input", saveSoon);
+gestureDisabledSitesInput.addEventListener("change", saveSoon);
 
 chrome.storage.sync.get(DEFAULT_SETTINGS, (settings) => {
-  render(settings.floatingScrollSettings, settings.floatingScrollDisabledSites);
+  render(settings.floatingScrollSettings, settings.floatingScrollDisabledSites, settings.floatingScrollGestureDisabledSites);
 });
