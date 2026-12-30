@@ -1101,6 +1101,37 @@ test("bottom retries recheck at bounded times only when the page grows", () => {
   assert.ok(page.document.documentElement.scrollRequests.every(request => request.behavior === "instant"));
 });
 
+test("bottom retries do not re-scroll when the page height is unchanged", () => {
+  const page = makePage("https://example.com");
+  page.documentScroll(20000);
+  page.button().children[3].dispatch("click");
+  assert.equal(page.window.scrollY, 19280);
+  assert.equal(page.scrolls.length, 1);
+
+  // The page's own script moves the viewport up without changing the height.
+  page.window.scrollBy({ top: -1000, behavior: "instant" });
+  assert.equal(page.window.scrollY, 18280);
+  assert.equal(page.scrolls.length, 1);
+  page.advanceTime(300);
+  assert.equal(page.window.scrollY, 18280);
+  assert.equal(page.scrolls.length, 1);
+  assert.deepEqual(page.pendingTimeouts(), [450]);
+
+  // A real height increase still follows the page.
+  page.documentScroll(22000);
+  page.advanceTime(450);
+  assert.equal(page.window.scrollY, 21280);
+  assert.equal(page.scrolls.length, 2);
+
+  // Moving up again after the last growth keeps the page's new position.
+  page.window.scrollBy({ top: -1000, behavior: "instant" });
+  assert.equal(page.window.scrollY, 20280);
+  page.advanceTime(10000);
+  assert.equal(page.window.scrollY, 20280);
+  assert.equal(page.scrolls.length, 2);
+  assert.deepEqual(page.pendingTimeouts(), []);
+});
+
 test("bottom retries stop on new actions, manual input, settings, fullscreen, and URL changes", () => {
   const triggers = [
     ["new action", page => page.button().children[1].dispatch("click")],

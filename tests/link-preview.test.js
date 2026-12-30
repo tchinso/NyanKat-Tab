@@ -6,11 +6,14 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
-function harness(trigger = "longClick", deferSettings = false) {
+function harness(trigger = "longClick", deferSettings = false, options = {}) {
   let initialSettings;
   let settingsListener;
   let now = 0;
   let nextTimer = 0;
+  const runtimeId = options.runtimeId ?? "abcdefghijklmnopabcdefghijklmnop";
+  const ancestorOrigins = options.ancestorOrigins ?? [];
+  const isTopFrame = options.isTopFrame ?? false;
   const timers = new Map();
   const listeners = new Map();
   const windowListeners = new Map();
@@ -27,13 +30,22 @@ function harness(trigger = "longClick", deferSettings = false) {
     addEventListener(type, fn) { listeners.set(type, fn); }
   };
   const window = {
-    top: {},
-    addEventListener(type, fn) { windowListeners.set(type, fn); },
+    location: options.omitAncestorOrigins ? {} : { ancestorOrigins },
+    addEventListener(type, fn, listenerOptions) {
+      const entries = windowListeners.get(type) || [];
+      entries.push({ fn, options: listenerOptions });
+      windowListeners.set(type, entries);
+    },
     setTimeout(fn, delay) { timers.set(++nextTimer, { fn, due: now + delay }); return nextTimer; },
     clearTimeout(id) { timers.delete(id); }
   };
+  window.top = isTopFrame ? window : {};
   const chrome = {
-    runtime: { sendMessage(message, callback) { requests.push(message); callback({ ok: true }); } },
+    runtime: {
+      id: runtimeId,
+      onMessage: { addListener() {} },
+      sendMessage(message, callback) { requests.push(message); callback({ ok: true }); }
+    },
     storage: {
       sync: { get(defaults, callback) {
         initialSettings = () => callback({ linkPreviewSettings: { ...defaults.linkPreviewSettings, trigger } });
@@ -45,15 +57,23 @@ function harness(trigger = "longClick", deferSettings = false) {
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "link-preview.js"), "utf8"), {
     window, document, chrome, Element, URL, Date: { now: () => now }
   });
-  function emit(type, overrides = {}) {
-    const event = {
-      isTrusted: true, button: 0, buttons: 0, clientX: 50, clientY: 50,
+  function makeEvent(overrides = {}) {
+    return {
+      isTrusted: true, button: 0, buttons: 0, cancelable: true, clientX: 50, clientY: 50,
       composedPath: () => [link],
       preventDefault() { this.prevented = true; },
       stopImmediatePropagation() { this.stopped = true; },
       ...overrides
     };
+  }
+  function emit(type, overrides = {}) {
+    const event = makeEvent(overrides);
     listeners.get(type)?.(event);
+    return event;
+  }
+  function emitWindow(type, overrides = {}) {
+    const event = makeEvent(overrides);
+    for (const entry of windowListeners.get(type) || []) entry.fn(event);
     return event;
   }
   function advance(ms) {
@@ -62,7 +82,9 @@ function harness(trigger = "longClick", deferSettings = false) {
       if (timer.due <= now) { timers.delete(id); timer.fn(); }
     }
   }
-  return { emit, advance, requests, blur: () => windowListeners.get("blur")(),
+  return { emit, emitWindow, advance, requests,
+    windowListeners: type => windowListeners.get(type) || [],
+    blur: () => emitWindow("blur"),
     initialSettings: () => initialSettings(),
     changeSettings: value => settingsListener({ linkPreviewSettings: { newValue: value } }, "sync") };
 }
@@ -141,4 +163,64 @@ test("native link dragging opens no preview with a retired trigger", () => {
   h.emit("pointerdown", { buttons: 1 });
   h.advance(400);
   assert.equal(h.requests.length, 1);
+});
+
+const PREVIEW_RUNTIME_ID = "abcdefghijklmnopabcdefghijklmnop";
+const PREVIEW_ORIGIN = `chrome-extension://${PREVIEW_RUNTIME_ID}`;
+
+test("middle-button presses inside preview content cancel browser auto-scroll", () => {
+  for (const ancestorOrigins of [[PREVIEW_ORIGIN], ["https://example.com", PREVIEW_ORIGIN]]) {
+    // Settings have not arrived yet, but the guard must already be active.
+    const h = harness("longClick", true, {
+      runtimeId: PREVIEW_RUNTIME_ID, isTopFrame: false, ancestorOrigins
+    });
+    const registered = h.windowListeners("mousedown");
+    assert.equal(registered.length, 1);
+    assert.equal(registered[0].options.capture, true);
+    assert.equal(registered[0].options.passive, false);
+
+    const press = h.emitWindow("mousedown", { button: 1, buttons: 4 });
+    assert.equal(press.prevented, true);
+    assert.equal(press.stopped, undefined, "other handlers still observe the press");
+
+    h.initialSettings();
+    for (const type of ["wheel", "auxclick"]) {
+      const event = h.emitWindow(type, { button: 1, buttons: 0 });
+      assert.equal(event.prevented, undefined, type + " stays untouched");
+    }
+    assert.equal(h.windowListeners("wheel").length, 0);
+    assert.equal(h.windowListeners("auxclick").length, 0);
+
+    // A middle-button drag must not arm the long-click preview request either.
+    h.emit("pointerdown", { button: 1, buttons: 4 });
+    h.advance(1000);
+    assert.equal(h.requests.length, 0);
+  }
+});
+
+test("middle-button auto-scroll protection only applies to trusted preview presses", () => {
+  const otherCases = [
+    ["top-level page", { isTopFrame: true, ancestorOrigins: [PREVIEW_ORIGIN] }],
+    ["ordinary subframe", { isTopFrame: false, ancestorOrigins: ["https://example.com"] }],
+    ["other extension frame", { isTopFrame: false, ancestorOrigins: ["chrome-extension://otherid"] }],
+    ["missing ancestor info", { isTopFrame: false, omitAncestorOrigins: true }]
+  ];
+  for (const [name, options] of otherCases) {
+    const h = harness("longClick", false, { runtimeId: PREVIEW_RUNTIME_ID, ...options });
+    assert.equal(h.windowListeners("mousedown").length, 0, name + " registers no guard");
+    assert.equal(h.emitWindow("mousedown", { button: 1, buttons: 4 }).prevented, undefined, name);
+  }
+
+  const h = harness("longClick", false, {
+    runtimeId: PREVIEW_RUNTIME_ID, isTopFrame: false, ancestorOrigins: [PREVIEW_ORIGIN]
+  });
+  const ignoredEvents = [
+    ["untrusted", { isTrusted: false, button: 1, buttons: 4 }],
+    ["non-cancelable", { button: 1, buttons: 4, cancelable: false }],
+    ["left button", { button: 0, buttons: 1 }],
+    ["right button", { button: 2, buttons: 2 }]
+  ];
+  for (const [name, overrides] of ignoredEvents) {
+    assert.equal(h.emitWindow("mousedown", overrides).prevented, undefined, name);
+  }
 });

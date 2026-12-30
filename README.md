@@ -1,6 +1,6 @@
 # NyanKatX3 Tab
 
-Current release: **1.8.3**.
+Current release: **1.8.4**.
 
 Chrome MV3 extension for:
 
@@ -70,6 +70,8 @@ Subtitle probing skips Cloudflare verification documents on `challenges.cloudfla
 ## Link preview and selected-text translation
 
 In **기본**, open **링크 미리보기 설정** below the kio.ac download-status button. Choose either long click or long hover to open a preview. Both delays are saved in 50 ms steps. The preview toolbar groups **고정**, **확대**, **축소**, **최대화**, and **닫기** at the top. The close button is always available. Closing by clicking outside is optional. **최대화** fills the page viewport. You can also move or resize the popup.
+
+The preview prevents the browser's middle-button autoscroll from starting inside previewed content while keeping ordinary wheel scrolling.
 
 In **기본**, **드래그 번역 켜기** enables translation and opens a movable setup popup inside the current HTTP(S) web page. Select text with a mouse drag to open the Korean translation tooltip. If the language needs a translation model, click **번역 모델 준비** in the tooltip, or choose the source language in setup and click **번역 준비**. Language detection uses the browser's model when it is ready and the extension's built-in language detector when needed, including in Ego Browser. Both detection and translation run on-device. If a model download stalls, the setup popup lets you retry.
 
@@ -183,7 +185,7 @@ In **자동 스크롤 설정**, configure the two features separately; both can 
 
 The optional **휠(중간) 버튼 드래그도 마우스 제스처로 사용** setting is off by default. When enabled, a wheel-button drag on an ordinary page area uses the same gestures, prevents the browser's middle-button autoscroll during that stroke, and suppresses the single `auxclick` after a recognized drag. Links, form and basic controls, media controls, and editable areas keep native behavior, including opening a link in a new tab.
 
-The top and bottom buttons and gestures scroll immediately instead of using CSS smooth scrolling. After a bottom jump, the extension rechecks page height at 300, 750, 1500, and 2500 ms (at most four retries) and moves again only if the new bottom is at least 1 px above the current position. Manual input, another scroll action, settings/mode/site changes, fullscreen, window blur, `pagehide`, hidden tabs, or a URL change cancel pending retries.
+The top and bottom buttons and gestures scroll immediately instead of using CSS smooth scrolling. After a bottom jump, the extension rechecks page height at 300, 750, 1500, and 2500 ms (at most four retries) and moves again only when the maximum scroll position has increased since the previous measurement and the new bottom is at least 1 px above the current position. Manual input, another scroll action, settings/mode/site changes, fullscreen, window blur, `pagehide`, hidden tabs, or a URL change cancel pending retries.
 
 Button and gesture site exclusions are managed separately. The existing exclusion list is retained for the buttons; the gesture list starts empty. The context menu identifies each feature separately, and both lists are included in settings backups.
 

@@ -403,7 +403,7 @@ function cancelBottomRetries() {
   bottomRetrySource = null;
 }
 
-function scheduleBottomRetry() {
+function scheduleBottomRetry(previousMaxScrollTop) {
   if (bottomRetryIndex >= BOTTOM_RETRY_GAPS.length || !bottomRetryUrl) {
     return;
   }
@@ -415,7 +415,7 @@ function scheduleBottomRetry() {
       return;
     }
     const maxScrollTop = getMaxScrollTop();
-    if (maxScrollTop - getScrollTop() >= 1) {
+    if (maxScrollTop > previousMaxScrollTop && maxScrollTop - getScrollTop() >= 1) {
       setPageScrollTop(maxScrollTop);
     }
     bottomRetryIndex += 1;
@@ -423,7 +423,7 @@ function scheduleBottomRetry() {
       cancelBottomRetries();
       return;
     }
-    scheduleBottomRetry();
+    scheduleBottomRetry(maxScrollTop);
   }, delay);
 }
 
@@ -439,8 +439,9 @@ function scrollPageToBottom(source) {
   bottomRetryUrl = location.href;
   bottomRetrySource = source;
   bottomRetryIndex = 0;
-  setPageScrollTop(getMaxScrollTop());
-  scheduleBottomRetry();
+  const maxScrollTop = getMaxScrollTop();
+  setPageScrollTop(maxScrollTop);
+  scheduleBottomRetry(maxScrollTop);
 }
 
 function getContainerBounds() {

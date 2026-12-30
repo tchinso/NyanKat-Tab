@@ -2,6 +2,9 @@
 
 (() => {
   const isTopFrame = window === window.top;
+  const previewOrigin = `chrome-extension://${chrome.runtime.id}`;
+  const isPreviewContent = !isTopFrame &&
+    Array.from(window.location?.ancestorOrigins || []).includes(previewOrigin);
 
   const STORAGE_KEY = "linkPreviewSettings";
   const EMBEDDING_MESSAGE = "NYANKAT_LINK_PREVIEW_SET_EMBEDDING";
@@ -346,6 +349,14 @@
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) clearGesture();
   });
+  if (isPreviewContent) {
+    // A preview renders third-party pages in a frame owned by this extension.
+    // Middle-button auto-scroll started inside it can crash the browser, so
+    // cancel the default action at mousedown before autoscroll begins.
+    window.addEventListener("mousedown", (event) => {
+      if (event.isTrusted && event.button === 1 && event.cancelable) event.preventDefault();
+    }, { capture: true, passive: false });
+  }
   if (isTopFrame) {
     window.addEventListener("pagehide", closePreview);
     window.addEventListener("message", (event) => {
