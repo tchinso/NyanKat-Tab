@@ -11,12 +11,10 @@
     enableDragHoverTranslation: false,
     mengzhanBaiduEnabled: true,
     floatingScrollSettings: {
-      enabled: true,
-      inputMode: "gesture",
+      ...NyanKatScrollPreferences.DEFAULT_FEATURE_SETTINGS,
       gestureDistances: NyanKatScrollPreferences.DEFAULT_GESTURE_DISTANCES,
       showPositionHandle: true,
-      downSpeed: 7.5,
-      fastDownSpeed: 45,
+      middleButtonGestures: false,
       buttonSize: 72,
       opacity: 0.2,
       position: { x: 1, y: 0.5 }
@@ -67,7 +65,10 @@
   function readScrollSettings(input) {
     if (!record(input)) invalid("스크롤 설정");
     const defaults = DEFAULT_SYNC.floatingScrollSettings;
-    const result = { ...defaults, inputMode: "button", position: { ...defaults.position } };
+    const result = {
+      ...defaults, ...NyanKatScrollPreferences.normalizeFeatureSettings(input),
+      inputMode: "button", position: { ...defaults.position }
+    };
     if (own(input, "enabled")) result.enabled = checkBoolean(input.enabled, "스크롤 사용");
     if (own(input, "inputMode")) {
       if (!["button", "gesture"].includes(input.inputMode)) invalid("스크롤 조작 방식");
@@ -75,11 +76,18 @@
     }
     if (own(input, "gestureDistances")) {
       if (!NyanKatScrollPreferences.isValidGestureDistances(input.gestureDistances)) invalid("제스처 거리");
-      result.gestureDistances = NyanKatScrollPreferences.normalizeGestureDistances(input.gestureDistances);
+      result.gestureDistances = NyanKatScrollPreferences.normalizeStoredGestureDistances(input);
     }
     if (own(input, "showPositionHandle")) result.showPositionHandle = checkBoolean(input.showPositionHandle, "스크롤 위치 조정 버튼 표시");
+    if (own(input, "middleButtonGestures")) result.middleButtonGestures = checkBoolean(input.middleButtonGestures, "휠 버튼 제스처");
+    for (const key of ["gestureEnabled", "buttonEnabled"]) {
+      if (own(input, key)) result[key] = checkBoolean(input[key], key);
+    }
     for (const [key, min, max] of [
-      ["downSpeed", 0.25, 80], ["fastDownSpeed", 0.25, 80],
+      ["downSpeed", 0.25, 80], ["fastDownSpeed", 0.25, 80], ["extraFastDownSpeed", 0.25, 80],
+      ["gestureDownSpeed", 0.25, 80], ["gestureFastDownSpeed", 0.25, 80],
+      ["gestureExtraFastDownSpeed", 0.25, 80], ["buttonDownSpeed", 0.25, 80],
+      ["buttonFastDownSpeed", 0.25, 80],
       ["buttonSize", 20, 140], ["opacity", 0, 1]
     ]) {
       if (own(input, key)) result[key] = checkNumber(input[key], min, max, key);
@@ -226,7 +234,7 @@
 
   async function buildExport() {
     const [storedSync, storedLocal] = await Promise.all([
-      chrome.storage.sync.get(DEFAULT_SYNC),
+      chrome.storage.sync.get(Object.keys(DEFAULT_SYNC)),
       chrome.storage.local.get([
         "subtitleStyle", "subtitleFont", "subtitlePostprocessDictionary",
         "subtitleStylePresets", "subtitleStylePresetId", "subtitleSourceGlossary", "subtitleDisplayOptions", "subtitleHideSyncControls"

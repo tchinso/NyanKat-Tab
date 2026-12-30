@@ -14,12 +14,10 @@ const DEFAULT_SETTINGS = {
   enableKoneBase64AutoDecode: true,
   mengzhanBaiduEnabled: true,
   floatingScrollSettings: {
-    enabled: true,
-    inputMode: "gesture",
+    ...NyanKatScrollPreferences.DEFAULT_FEATURE_SETTINGS,
     gestureDistances: NyanKatScrollPreferences.DEFAULT_GESTURE_DISTANCES,
     showPositionHandle: true,
-    downSpeed: 7.5,
-    fastDownSpeed: 45,
+    middleButtonGestures: false,
     buttonSize: 72,
     opacity: 0.2,
     position: { x: 1, y: 0.5 }
@@ -46,8 +44,12 @@ const OBSOLETE_SETTINGS = ["blockUpwardWheel", "mouseGestureAutoScrollMode", "au
 
 const CONTEXT_MENU_ROOT_ID = "nyankat-tools";
 const CONTEXT_MENU_BASE64_DECODE_ID = "nyankat-base64-decode";
-const CONTEXT_MENU_DISABLE_SCROLL_SITE_ID = "nyankat-disable-scroll-site";
-const CONTEXT_MENU_ENABLE_SCROLL_SITE_ID = "nyankat-enable-scroll-site";
+const SCROLL_SITE_MENUS = {
+  "nyankat-disable-gesture-site": { key: "floatingScrollGestureDisabledSites", disabled: true, title: "이 사이트에서 마우스 제스처 끄기" },
+  "nyankat-enable-gesture-site": { key: "floatingScrollGestureDisabledSites", disabled: false, title: "이 사이트에서 마우스 제스처 허용" },
+  "nyankat-disable-button-site": { key: "floatingScrollDisabledSites", disabled: true, title: "이 사이트에서 스크롤 버튼 끄기" },
+  "nyankat-enable-button-site": { key: "floatingScrollDisabledSites", disabled: false, title: "이 사이트에서 스크롤 버튼 허용" }
+};
 const BASE64_RESULT_MESSAGE_TYPE = "nyankat-base64-decode-result";
 const BASE64_MAX_DECODE_DEPTH = 3;
 const WEB_DOCUMENT_PATTERNS = ["http://*/*", "https://*/*"];
@@ -84,11 +86,11 @@ function bumpKioDownloadRevision() {
 function ensureDefaultSettings() {
   chrome.storage.sync.remove(OBSOLETE_SETTINGS);
 
-  chrome.storage.sync.get(Object.keys(DEFAULT_SETTINGS), (settings) => {
+  chrome.storage.sync.get(Object.keys(DEFAULT_SETTINGS).filter(key => key !== "floatingScrollSettings"), (settings) => {
     const missingSettings = {};
 
     for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
-      if (typeof settings[key] === "undefined") {
+      if (key !== "floatingScrollSettings" && typeof settings[key] === "undefined") {
         missingSettings[key] = value;
       }
     }
@@ -97,6 +99,7 @@ function ensureDefaultSettings() {
       chrome.storage.sync.set(missingSettings);
     }
   });
+  void migrateScrollSettings().catch(() => {});
 }
 
 function recreateContextMenus() {
@@ -124,21 +127,12 @@ function recreateContextMenus() {
       documentUrlPatterns: WEB_DOCUMENT_PATTERNS
     });
 
-    chrome.contextMenus.create({
-      id: CONTEXT_MENU_DISABLE_SCROLL_SITE_ID,
-      parentId: CONTEXT_MENU_ROOT_ID,
-      title: "이 사이트에서 현재 방식의 자동 스크롤 끄기",
-      contexts: PAGE_CONTEXTS,
-      documentUrlPatterns: WEB_DOCUMENT_PATTERNS
-    });
-
-    chrome.contextMenus.create({
-      id: CONTEXT_MENU_ENABLE_SCROLL_SITE_ID,
-      parentId: CONTEXT_MENU_ROOT_ID,
-      title: "이 사이트에서 현재 방식의 자동 스크롤 허용",
-      contexts: PAGE_CONTEXTS,
-      documentUrlPatterns: WEB_DOCUMENT_PATTERNS
-    });
+    for (const [id, item] of Object.entries(SCROLL_SITE_MENUS)) {
+      chrome.contextMenus.create({
+        id, parentId: CONTEXT_MENU_ROOT_ID, title: item.title,
+        contexts: PAGE_CONTEXTS, documentUrlPatterns: WEB_DOCUMENT_PATTERNS
+      });
+    }
   });
 }
 
@@ -154,15 +148,13 @@ function getHostFromUrl(url) {
   }
 }
 
-function updateFloatingScrollDisabledSite(host, disabled) {
+function updateFloatingScrollDisabledSite(host, key, disabled) {
   const normalizedHost = normalizeHost(host);
   if (!normalizedHost) {
     return;
   }
 
   chrome.storage.sync.get(DEFAULT_SETTINGS, (settings) => {
-    const key = NyanKatScrollPreferences.normalizeInputMode(settings.floatingScrollSettings?.inputMode) === "gesture"
-      ? "floatingScrollGestureDisabledSites" : "floatingScrollDisabledSites";
     const sites = Array.isArray(settings[key])
       ? settings[key].map(normalizeHost).filter(Boolean)
       : [];
@@ -172,6 +164,58 @@ function updateFloatingScrollDisabledSite(host, disabled) {
     }
     chrome.storage.sync.set({ [key]: disabled
       ? [...sites, normalizedHost].sort() : sites.filter((site) => site !== normalizedHost) });
+  });
+}
+
+const SCROLL_SETTING_FIELDS = new Set([
+  ...Object.keys(NyanKatScrollPreferences.DEFAULT_FEATURE_SETTINGS),
+  "gestureDistances", "middleButtonGestures", "showPositionHandle", "buttonSize", "opacity", "position"
+]);
+let scrollSettingsQueue = Promise.resolve();
+
+function enqueueScrollSettings(transform) {
+  const request = scrollSettingsQueue.catch(() => {}).then(() => new Promise((resolve, reject) => {
+    chrome.storage.sync.get({ floatingScrollSettings: null }, (stored) => {
+      if (chrome.runtime.lastError) return reject(new Error(chrome.runtime.lastError.message));
+      const next = transform(stored.floatingScrollSettings);
+      if (!next) return resolve();
+      chrome.storage.sync.set({ floatingScrollSettings: next }, () => {
+        if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
+        else resolve();
+      });
+    });
+  }));
+  scrollSettingsQueue = request;
+  return request;
+}
+
+function migrateScrollSettings() {
+  return enqueueScrollSettings((prior) => {
+    if (!prior || typeof prior !== "object" || Array.isArray(prior)) {
+      return { ...DEFAULT_SETTINGS.floatingScrollSettings };
+    }
+    if (Object.keys(NyanKatScrollPreferences.DEFAULT_FEATURE_SETTINGS).some(key => Object.hasOwn(prior, key))) {
+      return null;
+    }
+    return {
+      ...prior, ...NyanKatScrollPreferences.normalizeFeatureSettings(prior),
+      gestureDistances: NyanKatScrollPreferences.normalizeStoredGestureDistances(prior)
+    };
+  });
+}
+
+function updateScrollSettings(changes) {
+  if (!changes || typeof changes !== "object" || Array.isArray(changes) ||
+      !Object.keys(changes).length || Object.keys(changes).some(key => !SCROLL_SETTING_FIELDS.has(key))) {
+    return Promise.reject(new Error("Invalid scroll settings update"));
+  }
+  return enqueueScrollSettings((stored) => {
+    const prior = stored && typeof stored === "object" && !Array.isArray(stored)
+      ? stored : DEFAULT_SETTINGS.floatingScrollSettings;
+    return {
+      ...prior, ...NyanKatScrollPreferences.normalizeFeatureSettings(prior),
+      gestureDistances: NyanKatScrollPreferences.normalizeStoredGestureDistances(prior), ...changes
+    };
   });
 }
 
@@ -517,6 +561,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return;
   }
 
+  if (message.type === "nyankat-scroll-update-settings" && sender.id === chrome.runtime.id) {
+    void updateScrollSettings(message.changes).then(
+      () => sendResponse({ ok: true }), () => sendResponse({ ok: false })
+    );
+    return true;
+  }
+
   if (message.type === "NYANKAT_SUBTITLE_FONT_DATA") {
     loadSubtitleRemoteFont(message.font).then(
       (b64) => sendResponse({ ok: true, b64 }),
@@ -582,13 +633,9 @@ function handleContextMenuClick(info, tab) {
     return NyanKatQR.handleClick(info, tab);
   }
 
-  if (info.menuItemId === CONTEXT_MENU_DISABLE_SCROLL_SITE_ID) {
-    updateFloatingScrollDisabledSite(getHostFromUrl(info.pageUrl || (tab && tab.url) || ""), true);
-    return;
-  }
-
-  if (info.menuItemId === CONTEXT_MENU_ENABLE_SCROLL_SITE_ID) {
-    updateFloatingScrollDisabledSite(getHostFromUrl(info.pageUrl || (tab && tab.url) || ""), false);
+  if (Object.hasOwn(SCROLL_SITE_MENUS, info.menuItemId)) {
+    const { key, disabled } = SCROLL_SITE_MENUS[info.menuItemId];
+    updateFloatingScrollDisabledSite(getHostFromUrl(info.pageUrl || (tab && tab.url) || ""), key, disabled);
     return;
   }
 

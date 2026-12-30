@@ -7,102 +7,170 @@
     <link rel="stylesheet" href="scroll-settings.css">
   </head>
   <body>
-    <header>
-      <img src="icon48.png" alt="" width="36" height="36">
-      <div>
+    <header class="page-header">
+      <div class="page-header-inner">
+        <img src="icon48.png" alt="" width="36" height="36">
         <h1>자동 스크롤</h1>
-        <p>모든 사이트에 공통으로 적용됩니다.</p>
+        <span id="status" role="status" aria-live="polite">불러오는 중</span>
       </div>
     </header>
 
     <main>
-      <section class="settings-section" aria-labelledby="scrollSettingsTitle">
-        <h2 id="scrollSettingsTitle">자동 스크롤 설정</h2>
-        <article class="settings-card">
-          <label class="checkbox-label">
-            <input id="enabled" type="checkbox">
-            <span>자동 스크롤 사용</span>
+      <section class="feature-card" aria-labelledby="gestureTitle">
+        <div class="feature-header">
+          <div>
+            <h2 id="gestureTitle">마우스 제스처</h2>
+            <p>오른쪽 버튼을 누른 채 위나 아래로 드래그하세요.</p>
+          </div>
+          <label class="switch">
+            <input id="gestureEnabled" type="checkbox" role="switch" aria-label="마우스 제스처 사용" disabled>
+            <span aria-hidden="true">사용</span>
           </label>
+        </div>
 
-          <div id="scrollControls">
-            <label>
-              <span>조작 방식</span>
-              <select id="inputMode">
-                <option value="button">화면 버튼</option>
-                <option value="gesture">우클릭 제스처</option>
-              </select>
-            </label>
-            <div id="buttonControls" class="control-grid">
-              <label class="checkbox-label position-handle-control">
-                <input id="showPositionHandle" type="checkbox">
-                <span>위치 조절 핸들 표시</span>
-              </label>
-              <label>
-                <span>버튼 크기</span>
-                <input id="buttonSize" type="number" min="20" max="140" step="1">
-              </label>
-              <label>
-                <span>불투명도 (0~1)</span>
-                <input id="opacity" type="number" min="0" max="1" step="0.05">
-              </label>
-              <p class="hint full-row">⬆️ 버튼은 최상단으로, ⬇️ 버튼은 페이지의 95% 지점으로 이동합니다. 가운데 빨간 핸들을 드래그하면 버튼 위치를 바꿀 수 있습니다.</p>
+        <fieldset id="gestureControls" class="feature-body" disabled>
+          <legend class="sr-only">마우스 제스처 설정</legend>
+          <div class="setting-group">
+            <div class="group-heading">
+              <h3>스크롤 속도</h3>
+              <p>0.25~80 · 숫자가 클수록 더 빠르게 이동합니다.</p>
             </div>
-            <div id="gestureControls" class="control-grid" hidden>
-              <p class="hint full-row">오른쪽 버튼을 누른 채 위나 아래로 그으세요. 원하는 동작이 표시되면 버튼을 놓으세요.</p>
-              <label>
-                <span>조금 ↑ · 천천히 (px)</span>
-                <input id="gestureUpShort" type="number" min="1" step="1" required aria-describedby="distanceError">
+            <div class="speed-grid">
+              <label class="field">
+                <span>일반</span>
+                <input id="gestureDownSpeed" type="number" min="0.25" max="80" step="0.25">
               </label>
-              <label>
-                <span>많이 ↑ · 최상단으로 이동 (px)</span>
-                <input id="gestureUpLong" type="number" min="2" step="1" required aria-describedby="distanceError">
+              <label class="field">
+                <span>빠르게</span>
+                <input id="gestureFastDownSpeed" type="number" min="0.25" max="80" step="0.25">
               </label>
-              <label>
-                <span>조금 ↓ · 천천히 (px)</span>
-                <input id="gestureShort" type="number" min="1" step="1" required aria-describedby="distanceError">
-              </label>
-              <label>
-                <span>중간 ↓ · 빠르게 (px)</span>
-                <input id="gestureMedium" type="number" min="2" step="1" required aria-describedby="distanceError">
-              </label>
-              <label>
-                <span>많이 ↓ · 95%로 이동 (px)</span>
-                <input id="gestureLong" type="number" min="3" step="1" required aria-describedby="distanceError">
-              </label>
-              <p id="distanceError" class="full-row" role="alert" hidden>거리는 1 이상의 정수로, 각 방향에서 조금 &lt; 중간 &lt; 많이 순서가 되도록 입력하세요.</p>
-              <p class="hint full-row">기본 메뉴가 우클릭 한 번으로 열리지 않는 환경에서는 오른쪽 버튼을 빠르게 두 번 클릭하세요.</p>
-            </div>
-            <div class="control-grid">
-              <label>
-                <span>일반 스크롤 속도</span>
-                <input id="downSpeed" type="number" min="0.25" max="80" step="0.25">
-              </label>
-              <label>
-                <span>빠른 스크롤 속도</span>
-                <input id="fastDownSpeed" type="number" min="0.25" max="80" step="0.25">
+              <label class="field">
+                <span>매우 빠르게</span>
+                <input id="gestureExtraFastDownSpeed" type="number" min="0.25" max="80" step="0.25">
               </label>
             </div>
           </div>
-        </article>
+
+          <div class="setting-group">
+            <div class="group-heading">
+              <h3>드래그 거리</h3>
+              <p>설정한 거리 이상 움직이면 해당 동작이 실행됩니다.</p>
+            </div>
+            <div class="direction-grid">
+              <div class="direction-panel">
+                <h4>↑ 위로</h4>
+                <label class="distance-row" for="gestureUpShort">
+                  <span>일반 스크롤</span><span class="distance-input"><input id="gestureUpShort" type="number" min="1" step="1" required aria-describedby="distanceError"><span>px</span></span>
+                </label>
+                <label class="distance-row" for="gestureUpMedium">
+                  <span>빠른 스크롤</span><span class="distance-input"><input id="gestureUpMedium" type="number" min="2" step="1" required aria-describedby="distanceError"><span>px</span></span>
+                </label>
+                <label class="distance-row" for="gestureUpLong">
+                  <span>맨 위로 이동</span><span class="distance-input"><input id="gestureUpLong" type="number" min="3" step="1" required aria-describedby="distanceError"><span>px</span></span>
+                </label>
+              </div>
+              <div class="direction-panel">
+                <h4>↓ 아래로</h4>
+                <label class="distance-row" for="gestureShort">
+                  <span>일반 스크롤</span><span class="distance-input"><input id="gestureShort" type="number" min="1" step="1" required aria-describedby="distanceError"><span>px</span></span>
+                </label>
+                <label class="distance-row" for="gestureMedium">
+                  <span>빠른 스크롤</span><span class="distance-input"><input id="gestureMedium" type="number" min="2" step="1" required aria-describedby="distanceError"><span>px</span></span>
+                </label>
+                <label class="distance-row" for="gestureExtra">
+                  <span>매우 빠른 스크롤</span><span class="distance-input"><input id="gestureExtra" type="number" min="3" step="1" required aria-describedby="distanceError"><span>px</span></span>
+                </label>
+                <label class="distance-row" for="gestureLong">
+                  <span>맨 아래로 이동</span><span class="distance-input"><input id="gestureLong" type="number" min="4" step="1" required aria-describedby="distanceError"><span>px</span></span>
+                </label>
+              </div>
+            </div>
+            <p id="distanceError" class="error" role="alert" hidden>거리는 1 이상의 정수여야 하며, 각 방향에서 위에서 아래로 갈수록 커야 합니다.</p>
+          </div>
+
+          <div class="setting-group compact-group">
+            <label class="checkbox-label">
+              <input id="middleButtonGestures" type="checkbox">
+              <span>휠(가운데) 버튼 드래그도 사용</span>
+            </label>
+            <p class="hint">일반 영역에서 휠 클릭 자동 스크롤 대신 제스처가 동작합니다. 링크와 입력 영역은 제외됩니다.</p>
+            <p class="hint">우클릭 메뉴가 바로 열리지 않으면 오른쪽 버튼을 빠르게 두 번 클릭하세요.</p>
+          </div>
+
+          <details class="site-settings">
+            <summary>제외 사이트</summary>
+            <label class="site-field" for="gestureDisabledSites">
+              <span>제스처를 사용하지 않을 사이트를 한 줄에 하나씩 입력하세요.</span>
+              <textarea id="gestureDisabledSites" rows="4" placeholder="example.com&#10;sub.example.com"></textarea>
+            </label>
+          </details>
+        </fieldset>
       </section>
 
-      <section class="settings-section" aria-labelledby="disabledSitesTitle">
-        <h2 id="disabledSitesTitle">자동 스크롤 제외 사이트</h2>
-        <p>한 줄에 사이트 주소 하나씩 입력하세요.</p>
-        <div class="control-grid">
-          <label class="textarea-label" for="disabledSites">
-            <span>화면 버튼</span>
-            <textarea id="disabledSites" rows="8" placeholder="example.com&#10;sub.example.com"></textarea>
-          </label>
-          <label class="textarea-label" for="gestureDisabledSites">
-            <span>우클릭 제스처</span>
-            <textarea id="gestureDisabledSites" rows="8" placeholder="example.com&#10;sub.example.com"></textarea>
+      <section class="feature-card" aria-labelledby="buttonTitle">
+        <div class="feature-header">
+          <div>
+            <h2 id="buttonTitle">화면 스크롤 버튼</h2>
+            <p>화면 가장자리의 버튼을 눌러 스크롤합니다.</p>
+          </div>
+          <label class="switch">
+            <input id="buttonEnabled" type="checkbox" role="switch" aria-label="화면 스크롤 버튼 사용" disabled>
+            <span aria-hidden="true">사용</span>
           </label>
         </div>
+
+        <fieldset id="buttonControls" class="feature-body" disabled>
+          <legend class="sr-only">화면 스크롤 버튼 설정</legend>
+          <div class="setting-group">
+            <div class="group-heading">
+              <h3>스크롤 속도</h3>
+              <p>0.25~80 · 화면 버튼에만 적용됩니다.</p>
+            </div>
+            <div class="speed-grid">
+              <label class="field">
+                <span>🔽 일반</span>
+                <input id="buttonDownSpeed" type="number" min="0.25" max="80" step="0.25">
+              </label>
+              <label class="field">
+                <span>⏬ 빠르게</span>
+                <input id="buttonFastDownSpeed" type="number" min="0.25" max="80" step="0.25">
+              </label>
+            </div>
+            <p class="hint">⬆️ 맨 위 · ⬇️ 맨 아래</p>
+          </div>
+
+          <div class="setting-group">
+            <div class="group-heading">
+              <h3>버튼 모양</h3>
+            </div>
+            <div class="speed-grid">
+              <label class="field">
+                <span>크기 (20~140px)</span>
+                <input id="buttonSize" type="number" min="20" max="140" step="1">
+              </label>
+              <label class="field">
+                <span>불투명도 (0~1)</span>
+                <input id="opacity" type="number" min="0" max="1" step="0.05">
+              </label>
+            </div>
+            <label class="checkbox-label">
+              <input id="showPositionHandle" type="checkbox">
+              <span>위치 조절 핸들 표시</span>
+            </label>
+            <p class="hint">핸들을 드래그해 버튼 위치를 옮길 수 있습니다.</p>
+          </div>
+
+          <details class="site-settings">
+            <summary>제외 사이트</summary>
+            <label class="site-field" for="disabledSites">
+              <span>화면 버튼을 표시하지 않을 사이트를 한 줄에 하나씩 입력하세요.</span>
+              <textarea id="disabledSites" rows="4" placeholder="example.com&#10;sub.example.com"></textarea>
+            </label>
+          </details>
+        </fieldset>
       </section>
     </main>
 
-    <footer id="status" aria-live="polite">저장됨</footer>
     <script src="floating-scroll-sites.js"></script>
     <script src="floating-scroll-preferences.js"></script>
     <script src="scroll-settings.js"></script>

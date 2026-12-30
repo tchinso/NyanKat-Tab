@@ -144,3 +144,25 @@ test("repeated opens from one article reuse its pending and completed destinatio
     [2, undefined, true]
   ]);
 });
+
+test("direct Baidu share initialization preserves the share ID and fills a missing code", async () => {
+  const h = harness();
+  assert.equal(await h.send("open-resource", article, { url: resourceUrl }), true);
+  const resource = h.resource(2);
+  for (const url of [
+    "https://pan.baidu.com/share/init",
+    "https://pan.baidu.com/share/init?surl=",
+    "https://pan.baidu.com/share/init?surl=one&surl=two",
+    "https://pan.baidu.com/share/init?surl=bad%2Fpath",
+    "https://pan.baidu.com.lookalike.example/share/init?surl=valid"
+  ]) {
+    assert.equal(await h.send("open-baidu", resource, { url, code: "0123" }), false, url);
+  }
+  assert.equal(await h.send("open-baidu", resource, {
+    url: "https://pan.baidu.com/share/init?surl=Share_1-ab&from=fixture#preview", code: "0123"
+  }), true);
+  assert.equal(h.updates.at(-1).url,
+    "https://pan.baidu.com/share/init?surl=Share_1-ab&from=fixture&pwd=0123#preview");
+  assert.equal(await h.send("open-resource", article, { url: resourceUrl }), true);
+  assert.equal(h.creates.length, 1);
+});

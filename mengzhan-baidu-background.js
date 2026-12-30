@@ -140,7 +140,11 @@
 
   function openBaidu(message, sender, resource) {
     const share = parseWebUrl(message.url);
-    if (share?.origin !== "https://pan.baidu.com" || !BAIDU_SHARE_PATH.test(share.pathname)) return false;
+    if (share?.origin !== "https://pan.baidu.com") return false;
+    const surls = share.searchParams.getAll("surl");
+    const shareInit = share.pathname === "/share/init" && surls.length === 1 &&
+      /^[A-Za-z0-9_-]{1,128}$/.test(surls[0]);
+    if (!BAIDU_SHARE_PATH.test(share.pathname) && !shareInit) return false;
 
     const code = typeof message.code === "string" ? message.code.trim() : "";
     if (!share.searchParams.getAll("pwd").some(Boolean) && /^[A-Za-z0-9]{1,32}$/.test(code)) {

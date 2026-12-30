@@ -1,6 +1,6 @@
 # NyanKatX3 Tab
 
-Current release: **1.8.1**.
+Current release: **1.8.3**.
 
 Chrome MV3 extension for:
 
@@ -11,8 +11,8 @@ Chrome MV3 extension for:
 - decoding selected Base64 text from the `NyanKatX3 Tab` right-click menu, including up to three nested Base64 layers
 - decoding image QR codes locally with bundled ZXing JavaScript 0.23.0 from the image right-click menu; HTTP(S) results open immediately in the current tab, while other content is shown as copyable text. Bare domain names use HTTPS. If the source tab has navigated during decoding, the URL opens in a new tab instead. HTTP(S) and image data URLs are supported (20MB / 32MP limit); inaccessible, blob, and unrecognized images show an error. No additional permissions or runtime CDN code are needed.
 - automatically decoding detected Base64 text on `kone.gg`, with nested decoding, clickable links, copy buttons, and original text reveal
-- opening the Baidu share in a new tab after the user acquires VIP download access on a Mengzhan article. **mengzhan에서 바이두 링크까지 바로 이동** is enabled by default in **기본**. For an article that already has access, click **百度网盘下载**. The extension fills a missing `pwd` from that resource's **提取码**.
-- controlling auto-scroll with floating buttons or right-button mouse gestures, with configurable speeds and site exclusions
+- opening the Baidu share in a new tab after the user acquires VIP download access on a Mengzhan article. **mengzhan에서 바이두 링크까지 바로 이동** is enabled by default in **기본**. For an article that already has access, click **百度网盘下载**. The extension recognizes resource download actions using their surrounding provider and access-code information instead of requiring a specific page layout. It follows verified Baidu links or popups and fills a missing `pwd` from the resource's extraction code, keeping archive passwords separate.
+- controlling auto-scroll with floating buttons, mouse gestures, or optional wheel-button drag gestures, with configurable speeds and site exclusions
 - previewing links in a movable popup after a long click or long hover
 - translating dragged text selections into Korean when the drag ends with the browser's Language Detector and Translator APIs
 - downloading detected soft subtitles and searching online under **자막 → 추출·검색**
@@ -177,11 +177,15 @@ Tracks identify **전체 대사**, **표지판·노래**, and **강제 표시** 
 
 The file picker also opens ZIP archives and text MicroDVD `.sub` files. ZIP shows subtitle filenames and uncompressed sizes before extracting the selected entry. UTF-8 flags/Unicode path metadata and legacy CP949 names are supported. Limits are 32 MiB per ZIP, 1,024 entries, 64 MiB declared expanded total and 8 MiB per selected subtitle; encrypted, split and ZIP64 archives are not supported. Size and CRC checks run during extraction. MicroDVD uses embedded FPS when present, otherwise requires an explicit FPS. Image-based `.sub` subtitles are rejected.
 
-Floating scroll defaults are **🔽 7.5**, **⏬ 45**, and **⬇️ 95%** of the scrollable distance. Previously saved custom speeds are preserved.
+Mouse gestures and floating scroll buttons can be enabled independently. Gestures default to speeds **2**, **20**, and **60**; the buttons default to **2** and **20**. The last **⬇️** button jumps to the page bottom. Previously saved custom speeds are preserved.
 
-Open **자동 스크롤 설정 → 조작 방식** to choose **우클릭 제스처** (default for new installs) or **화면 버튼**. Hold the right mouse button and drag up by 6 px to scroll upward at the normal speed, or 150 px to return to the top. Drag down by 24 px to start normal scrolling, 150 px to start fast scrolling, or 330 px to jump to 95%. All five distances are configurable; previously saved downward distances are retained. A line traces your drag and the on-screen label previews the action that will run on release.
+In **자동 스크롤 설정**, configure the two features separately; both can be used at once. Hold the right mouse button and drag up by **6, 150, or 330 px** for normal, fast, or top; drag down by **6, 120, 240, or 330 px** for normal, fast, very fast, or bottom. All seven distances are configurable. Older customized thresholds are preserved, with missing thresholds inserted where needed. A line traces your drag and the on-screen label previews the action that will run on release.
 
-Button and gesture site exclusions are managed separately. The existing exclusion list is retained for the buttons; the gesture list starts empty. The context-menu actions update the currently selected control mode, and both lists are included in settings backups.
+The optional **휠(중간) 버튼 드래그도 마우스 제스처로 사용** setting is off by default. When enabled, a wheel-button drag on an ordinary page area uses the same gestures, prevents the browser's middle-button autoscroll during that stroke, and suppresses the single `auxclick` after a recognized drag. Links, form and basic controls, media controls, and editable areas keep native behavior, including opening a link in a new tab.
+
+The top and bottom buttons and gestures scroll immediately instead of using CSS smooth scrolling. After a bottom jump, the extension rechecks page height at 300, 750, 1500, and 2500 ms (at most four retries) and moves again only if the new bottom is at least 1 px above the current position. Manual input, another scroll action, settings/mode/site changes, fullscreen, window blur, `pagehide`, hidden tabs, or a URL change cancel pending retries.
+
+Button and gesture site exclusions are managed separately. The existing exclusion list is retained for the buttons; the gesture list starts empty. The context menu identifies each feature separately, and both lists are included in settings backups.
 
 In the floating-scroll settings, **위치 조절 핸들 표시** is enabled by default to show a red circle in the center gap. Drag it to reposition the controls. It shares the scroll buttons' opacity. Thinner button backgrounds make room for the larger 24px handle while preserving the group dimensions and icon sizes.
 

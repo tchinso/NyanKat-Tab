@@ -14,12 +14,23 @@ function harness(syncData = {}, localData = {}, options = {}) {
   const sync = { ...syncData };
   const local = { ...localData };
   const writes = [];
+  function mergedStorageDefault(defaultValue, actualValue) {
+    const plainObject = value => value && typeof value === "object" && !Array.isArray(value);
+    if (!plainObject(defaultValue) || !plainObject(actualValue)) return actualValue;
+    const result = { ...defaultValue };
+    for (const [key, value] of Object.entries(actualValue)) {
+      result[key] = key in result ? mergedStorageDefault(result[key], value) : value;
+    }
+    return result;
+  }
   function storageArea(name, data) {
     return {
       async get(query) {
         if (Array.isArray(query)) return Object.fromEntries(query.filter(key => key in data).map(key => [key, data[key]]));
         if (typeof query === "string") return query in data ? { [query]: data[query] } : {};
-        return { ...query, ...data };
+        return Object.fromEntries(Object.entries(query).map(([key, value]) => [
+          key, key in data ? mergedStorageDefault(value, data[key]) : value
+        ]));
       },
       async set(values) {
         if (options.failSync && name === "sync") throw new Error("sync quota exceeded");
@@ -160,9 +171,10 @@ test("import preserves the receiving PC font while applying other subtitle style
   assert.equal(destination.sync.enableDragHoverTranslation, false);
 });
 
-test("gesture settings round-trip and older backups use button controls", async () => {
-  const gestureDistances = { upShort: 4, upLong: 90, short: 8, medium: 55, long: 132 };
-  const source = harness({ floatingScrollSettings: { inputMode: "gesture", gestureDistances } });
+test("gesture settings round-trip and older backups migrate to seven distances", async () => {
+  const legacyFive = { upShort: 4, upLong: 90, short: 8, medium: 55, long: 132 };
+  const gestureDistances = { upShort: 4, upMedium: 47, upLong: 90, short: 8, medium: 55, extra: 93, long: 132 };
+  const source = harness({ floatingScrollSettings: { inputMode: "gesture", gestureDistances: legacyFive } });
   const file = await source.transfer.buildExport();
   const destination = harness();
   await destination.transfer.applyImport(destination.transfer.parseImport(JSON.stringify(file)));
@@ -172,14 +184,103 @@ test("gesture settings round-trip and older backups use button controls", async 
   delete file.sync.floatingScrollSettings.gestureDistances;
   const legacy = destination.transfer.parseImport(JSON.stringify(file)).sync.floatingScrollSettings;
   assert.equal(legacy.inputMode, "button");
-  assert.deepEqual(plain(legacy.gestureDistances), { upShort: 6, upLong: 150, short: 24, medium: 150, long: 330 });
+  assert.deepEqual(plain(legacy.gestureDistances), {
+    upShort: 6, upMedium: 150, upLong: 330, short: 6, medium: 120, extra: 240, long: 330
+  });
   file.sync.floatingScrollSettings.gestureDistances = { short: 8, medium: 55, long: 132 };
   assert.deepEqual(plain(destination.transfer.parseImport(JSON.stringify(file)).sync.floatingScrollSettings.gestureDistances),
-    { upShort: 6, upLong: 150, short: 8, medium: 55, long: 132 });
-  file.sync.floatingScrollSettings.gestureDistances.upShort = 4;
-  assert.throws(() => destination.transfer.parseImport(JSON.stringify(file)), /제스처 거리/);
+    { upShort: 6, upMedium: 150, upLong: 330, short: 8, medium: 55, extra: 93, long: 132 });
+  for (const partial of [
+    { short: 8, medium: 55, long: 132, upMedium: 47 },
+    { short: 8, medium: 55, long: 132, extra: 93 },
+    { upShort: 4, upLong: 90, short: 8, medium: 55, extra: 93, long: 132 }
+  ]) {
+    file.sync.floatingScrollSettings.gestureDistances = partial;
+    assert.throws(() => destination.transfer.parseImport(JSON.stringify(file)), /제스처 거리/);
+  }
   file.sync.floatingScrollSettings.gestureDistances = { short: 8, medium: 8, long: 30 };
   assert.throws(() => destination.transfer.parseImport(JSON.stringify(file)), /제스처 거리/);
+  file.sync.floatingScrollSettings.gestureDistances = {
+    upShort: 4, upMedium: 47, upLong: 90, short: 8, medium: 55, extra: 93, long: 132
+  };
+  assert.deepEqual(plain(destination.transfer.parseImport(JSON.stringify(file)).sync.floatingScrollSettings.gestureDistances),
+    gestureDistances);
+});
+
+test("export migrates legacy settings without merging new nested defaults first", async () => {
+  const h = harness({ floatingScrollSettings: {
+    enabled: true, inputMode: "button", downSpeed: 7.5, fastDownSpeed: 45, extraFastDownSpeed: 70,
+    gestureDistances: { upShort: 6, upMedium: 78, upLong: 150, short: 24, medium: 150, extra: 240, long: 330 }
+  } });
+  const exported = (await h.transfer.buildExport()).sync.floatingScrollSettings;
+  assert.equal(exported.gestureEnabled, false);
+  assert.equal(exported.buttonEnabled, true);
+  assert.equal(exported.gestureDownSpeed, 2);
+  assert.equal(exported.gestureFastDownSpeed, 20);
+  assert.equal(exported.gestureExtraFastDownSpeed, 60);
+  assert.deepEqual(plain(exported.gestureDistances),
+    { upShort: 6, upMedium: 150, upLong: 330, short: 6, medium: 120, extra: 240, long: 330 });
+});
+
+test("extra-fast speed and wheel-button option round-trip with conservative legacy defaults", async () => {
+  const gestureDistances = {
+    upShort: 4, upMedium: 47, upLong: 90, short: 8, medium: 55, extra: 93, long: 132
+  };
+  const source = harness({ floatingScrollSettings: {
+    inputMode: "gesture", gestureDistances, extraFastDownSpeed: 62.25, middleButtonGestures: true
+  } });
+  const file = await source.transfer.buildExport();
+  assert.deepEqual(plain(file.sync.floatingScrollSettings.gestureDistances), gestureDistances);
+  assert.equal(file.sync.floatingScrollSettings.extraFastDownSpeed, 62.25);
+  assert.equal(file.sync.floatingScrollSettings.middleButtonGestures, true);
+  const destination = harness();
+  await destination.transfer.applyImport(destination.transfer.parseImport(JSON.stringify(file)));
+  assert.deepEqual(destination.sync.floatingScrollSettings.gestureDistances, gestureDistances);
+  assert.equal(destination.sync.floatingScrollSettings.extraFastDownSpeed, 62.25);
+  assert.equal(destination.sync.floatingScrollSettings.middleButtonGestures, true);
+
+  delete file.sync.floatingScrollSettings.extraFastDownSpeed;
+  delete file.sync.floatingScrollSettings.gestureExtraFastDownSpeed;
+  delete file.sync.floatingScrollSettings.middleButtonGestures;
+  file.sync.floatingScrollSettings.gestureDistances = { short: 8, medium: 55, long: 132 };
+  const legacy = destination.transfer.parseImport(JSON.stringify(file)).sync.floatingScrollSettings;
+  assert.equal(legacy.gestureExtraFastDownSpeed, 60);
+  assert.equal(legacy.middleButtonGestures, false);
+  assert.deepEqual(plain(legacy.gestureDistances), {
+    upShort: 6, upMedium: 150, upLong: 330, short: 8, medium: 55, extra: 93, long: 132
+  });
+
+  file.sync.floatingScrollSettings.extraFastDownSpeed = "62";
+  assert.throws(() => destination.transfer.parseImport(JSON.stringify(file)), /extraFastDownSpeed/);
+  file.sync.floatingScrollSettings.extraFastDownSpeed = 80.25;
+  assert.throws(() => destination.transfer.parseImport(JSON.stringify(file)), /extraFastDownSpeed/);
+  file.sync.floatingScrollSettings.extraFastDownSpeed = 0.2;
+  assert.throws(() => destination.transfer.parseImport(JSON.stringify(file)), /extraFastDownSpeed/);
+  file.sync.floatingScrollSettings.extraFastDownSpeed = 62;
+  file.sync.floatingScrollSettings.middleButtonGestures = "true";
+  assert.throws(() => destination.transfer.parseImport(JSON.stringify(file)), /휠 버튼 제스처/);
+});
+
+test("independent activation and speeds survive backup and restore", async () => {
+  const settings = {
+    gestureEnabled: true, buttonEnabled: true,
+    gestureDownSpeed: 4, gestureFastDownSpeed: 25, gestureExtraFastDownSpeed: 65,
+    buttonDownSpeed: 7, buttonFastDownSpeed: 36,
+    gestureDistances: { upShort: 6, upMedium: 150, upLong: 330, short: 6, medium: 120, extra: 240, long: 330 }
+  };
+  const source = harness({ floatingScrollSettings: settings });
+  const file = await source.transfer.buildExport();
+  const destination = harness();
+  await destination.transfer.applyImport(destination.transfer.parseImport(JSON.stringify(file)));
+  for (const [key, expected] of Object.entries(settings)) {
+    assert.deepEqual(destination.sync.floatingScrollSettings[key], expected, key);
+  }
+  const imported = file.sync.floatingScrollSettings;
+  imported.gestureEnabled = "true";
+  assert.throws(() => destination.transfer.parseImport(JSON.stringify(file)), /gestureEnabled/);
+  imported.gestureEnabled = true;
+  imported.buttonFastDownSpeed = 81;
+  assert.throws(() => destination.transfer.parseImport(JSON.stringify(file)), /buttonFastDownSpeed/);
 });
 
 test("button and gesture exclusions round-trip separately and older backups preserve gesture exclusions", async () => {

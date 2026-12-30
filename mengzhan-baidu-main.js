@@ -1,4 +1,8 @@
 (() => {
+  const controls = globalThis.NyanKatMengzhanControls;
+  if (!controls) {
+    return;
+  }
   const requestEvent = "nyankat-mengzhan-popup-request";
   const resultEvent = "nyankat-mengzhan-popup-result";
   const cancelEvent = "nyankat-mengzhan-popup-cancel";
@@ -24,20 +28,27 @@
     if (action === "resource") {
       return url.origin === location.origin && /^\/resource\/[A-Za-z0-9_-]+\/?$/.test(url.pathname) ? url : null;
     }
-    return url.origin === "https://pan.baidu.com" && /^\/s\/[A-Za-z0-9_-]+\/?$/.test(url.pathname) ? url : null;
+    const surls = url.searchParams.getAll("surl");
+    const shareInit = url.pathname === "/share/init" && surls.length === 1 &&
+      /^[A-Za-z0-9_-]{1,128}$/.test(surls[0]);
+    return url.origin === "https://pan.baidu.com" &&
+      (/^\/s\/[A-Za-z0-9_-]+\/?$/.test(url.pathname) || shareInit) ? url : null;
   }
 
   function matchesControl(button, action) {
-    if (!(button instanceof HTMLButtonElement) || !button.isConnected || button.disabled) {
+    if (!(button instanceof HTMLElement) || !button.isConnected) {
       return false;
     }
-    const label = button.textContent.trim();
     if (action === "resource") {
-      return /^\/article\/[0-9]{6,7}\/?$/.test(location.pathname) &&
-        button.matches(".download-info button.el-button") && label === "百度网盘下载";
+      if (!/^\/article\/[0-9]{6,7}\/?$/.test(location.pathname)) {
+        return false;
+      }
+      const context = controls.getArticleContext(button);
+      return context?.kind === "resource" && context.control === button;
     }
-    return action === "baidu" && /^\/resource\/[A-Za-z0-9_-]+\/?$/.test(location.pathname) &&
-      button.matches(".download-page-box button.el-button--primary") && label === "前往下载";
+    return action === "baidu" &&
+      /^\/resource\/[A-Za-z0-9_-]+\/?$/.test(location.pathname) &&
+      controls.findResourcePageContext()?.control === button;
   }
 
   document.addEventListener(requestEvent, (event) => {
@@ -84,7 +95,8 @@
       }
 
       // A site retry can add query parameters to the same destination. Forward its first open only.
-      const key = destination.origin + destination.pathname.replace(/\/$/, "");
+      const key = destination.origin + destination.pathname.replace(/\/$/, "") +
+        (destination.pathname === "/share/init" ? "?surl=" + destination.searchParams.get("surl") : "");
       if (capture.destination) {
         return key === capture.destination ? null : Reflect.apply(originalOpen, this, args);
       }

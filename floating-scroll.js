@@ -4,14 +4,12 @@
 
 const FLOATING_SCROLL_DEFAULT_SETTINGS = {
   floatingScrollSettings: {
-    enabled: true,
-    inputMode: "gesture",
+    ...NyanKatScrollPreferences.DEFAULT_FEATURE_SETTINGS,
     gestureDistances: NyanKatScrollPreferences.DEFAULT_GESTURE_DISTANCES,
     showPositionHandle: true,
     buttonSize: 72,
     opacity: 0.2,
-    downSpeed: 7.5,
-    fastDownSpeed: 45,
+    middleButtonGestures: false,
     position: { x: 1, y: 0.5 }
   },
   floatingScrollGestureDisabledSites: [],
@@ -36,19 +34,25 @@ const FLOATING_SCROLL_MIN_SIZE = 20;
 const FLOATING_SCROLL_MAX_SIZE = 140;
 const FLOATING_SCROLL_MIN_SPEED = 0.25;
 const FLOATING_SCROLL_MAX_SPEED = 80;
+// Cumulative retry times after the first bottom jump: 300, 750, 1500, 2500 ms.
+const BOTTOM_RETRY_GAPS = [300, 450, 750, 1000];
 
 let scrollSettings = null;
-let currentInputMode = null;
 let container = null;
 let detachGestures = null;
 let scrollFrame = 0;
 let scrollSpeed = 0;
+let scrollSource = null;
 let scrollAccumulator = 0;
 let scrollTarget = null;
 let lastScrollableElement = null;
 let lastFrameTime = 0;
 let dragState = null;
 let fullscreenVisibilityFrame = 0;
+let bottomRetryTimer = null;
+let bottomRetryIndex = 0;
+let bottomRetryUrl = "";
+let bottomRetrySource = null;
 
 function normalizeHost(value) {
   return NyanKatScrollSites.normalizeSite(value);
@@ -66,9 +70,8 @@ function clampNumber(value, min, max, fallback) {
 function normalizeScrollSettings(value) {
   const defaultPosition = FLOATING_SCROLL_DEFAULT_SETTINGS.floatingScrollSettings.position;
   return {
-    enabled: !value || value.enabled !== false,
-    inputMode: NyanKatScrollPreferences.normalizeInputMode(value?.inputMode),
-    gestureDistances: NyanKatScrollPreferences.normalizeGestureDistances(value?.gestureDistances),
+    ...NyanKatScrollPreferences.normalizeFeatureSettings(value),
+    gestureDistances: NyanKatScrollPreferences.normalizeStoredGestureDistances(value),
     showPositionHandle: !value || value.showPositionHandle !== false,
     buttonSize: clampNumber(
       value && value.buttonSize,
@@ -82,18 +85,7 @@ function normalizeScrollSettings(value) {
       1,
       FLOATING_SCROLL_DEFAULT_SETTINGS.floatingScrollSettings.opacity
     ),
-    downSpeed: clampNumber(
-      value && value.downSpeed,
-      FLOATING_SCROLL_MIN_SPEED,
-      FLOATING_SCROLL_MAX_SPEED,
-      FLOATING_SCROLL_DEFAULT_SETTINGS.floatingScrollSettings.downSpeed
-    ),
-    fastDownSpeed: clampNumber(
-      value && value.fastDownSpeed,
-      FLOATING_SCROLL_MIN_SPEED,
-      FLOATING_SCROLL_MAX_SPEED,
-      FLOATING_SCROLL_DEFAULT_SETTINGS.floatingScrollSettings.fastDownSpeed
-    ),
+    middleButtonGestures: value?.middleButtonGestures === true,
     position: {
       x: clampNumber(value && value.position && value.position.x, 0, 1, defaultPosition.x),
       y: clampNumber(value && value.position && value.position.y, 0, 1, defaultPosition.y)
@@ -342,24 +334,27 @@ function scrollByAmount(scrollAmount) {
 }
 
 function stopAutoScroll() {
+  cancelBottomRetries();
   if (scrollFrame) {
     window.cancelAnimationFrame(scrollFrame);
     scrollFrame = 0;
   }
 
   scrollSpeed = 0;
+  scrollSource = null;
   scrollAccumulator = 0;
   scrollTarget = null;
   lastFrameTime = 0;
 }
 
-function startAutoScroll(speed, startElement) {
+function startAutoScroll(speed, startElement, source) {
   stopAutoScroll();
   const magnitude = clampNumber(Math.abs(speed), FLOATING_SCROLL_MIN_SPEED, FLOATING_SCROLL_MAX_SPEED, 0);
   scrollSpeed = Math.sign(speed) * magnitude;
   if (!scrollSpeed) {
     return;
   }
+  scrollSource = source;
 
   const element = findClosestScrollableElement(startElement, scrollSpeed);
   scrollTarget = element ? { element } : findScrollTarget(scrollSpeed);
@@ -389,15 +384,63 @@ function startAutoScroll(speed, startElement) {
   scrollFrame = window.requestAnimationFrame(tick);
 }
 
-function scrollPageTo(top) {
-  stopAutoScroll();
+function setPageScrollTop(top) {
   const targetTop = Math.round(clampNumber(top, 0, getMaxScrollTop(), 0));
-
   try {
-    window.scrollTo({ top: targetTop, behavior: "smooth" });
+    window.scrollTo({ top: targetTop, behavior: "instant" });
   } catch {
     window.scrollTo(0, targetTop);
   }
+}
+
+function cancelBottomRetries() {
+  if (bottomRetryTimer !== null) {
+    window.clearTimeout(bottomRetryTimer);
+    bottomRetryTimer = null;
+  }
+  bottomRetryIndex = 0;
+  bottomRetryUrl = "";
+  bottomRetrySource = null;
+}
+
+function scheduleBottomRetry() {
+  if (bottomRetryIndex >= BOTTOM_RETRY_GAPS.length || !bottomRetryUrl) {
+    return;
+  }
+  const delay = BOTTOM_RETRY_GAPS[bottomRetryIndex];
+  bottomRetryTimer = window.setTimeout(() => {
+    bottomRetryTimer = null;
+    if (!bottomRetryUrl || location.href !== bottomRetryUrl || !scrollSettings) {
+      cancelBottomRetries();
+      return;
+    }
+    const maxScrollTop = getMaxScrollTop();
+    if (maxScrollTop - getScrollTop() >= 1) {
+      setPageScrollTop(maxScrollTop);
+    }
+    bottomRetryIndex += 1;
+    if (bottomRetryIndex >= BOTTOM_RETRY_GAPS.length) {
+      cancelBottomRetries();
+      return;
+    }
+    scheduleBottomRetry();
+  }, delay);
+}
+
+function scrollPageTo(top) {
+  cancelBottomRetries();
+  stopAutoScroll();
+  setPageScrollTop(top);
+}
+
+function scrollPageToBottom(source) {
+  cancelBottomRetries();
+  stopAutoScroll();
+  bottomRetryUrl = location.href;
+  bottomRetrySource = source;
+  bottomRetryIndex = 0;
+  setPageScrollTop(getMaxScrollTop());
+  scheduleBottomRetry();
 }
 
 function getContainerBounds() {
@@ -441,18 +484,9 @@ function persistPosition() {
   }
 
   const position = { ...scrollSettings.position };
-  chrome.storage.sync.get(FLOATING_SCROLL_DEFAULT_SETTINGS, (stored) => {
-    if (chrome.runtime.lastError) return;
-    chrome.storage.sync.set({
-      floatingScrollSettings: {
-        ...normalizeScrollSettings(stored.floatingScrollSettings),
-        position
-      }
-    }, () => {
-      // Ignore transient page-unload and extension-reload errors.
-      void chrome.runtime.lastError;
-    });
-  });
+  void chrome.runtime.sendMessage({
+    type: "nyankat-scroll-update-settings", changes: { position }
+  }).catch(() => {});
 }
 
 function beginPositionDrag(event) {
@@ -463,7 +497,7 @@ function beginPositionDrag(event) {
     return;
   }
 
-  stopAutoScroll();
+  if (scrollSource === "button" || bottomRetrySource === "button") stopAutoScroll();
   const rect = container.getBoundingClientRect();
   dragState = {
     handle: event.currentTarget,
@@ -606,7 +640,7 @@ function rememberScrollableElement(event) {
 }
 
 function removeContainer() {
-  stopAutoScroll();
+  if (scrollSource === "button" || bottomRetrySource === "button") stopAutoScroll();
   dragState = null;
   if (container) {
     container.remove();
@@ -633,14 +667,14 @@ function syncFullscreenVisibility() {
   if (isFullscreen) {
     removeGestures();
     stopAutoScroll();
-  } else if (scrollSettings.inputMode === "gesture") {
-    if (!detachGestures) {
+  } else {
+    if (scrollSettings.gestureEnabled && !detachGestures) {
       detachGestures = NyanKatScrollGestures.attach({
         thresholds: scrollSettings.gestureDistances,
-        onAction: runScrollAction
+        middleButtonGestures: scrollSettings.middleButtonGestures,
+        onAction: (action, target) => runScrollAction(action, target, "gesture")
       });
     }
-  } else {
     positionContainer();
   }
 }
@@ -652,14 +686,18 @@ function removeGestures() {
   }
 }
 
-function runScrollAction(action, startElement) {
+function runScrollAction(action, startElement, source) {
   if (!scrollSettings) return;
+  const normal = source === "button" ? scrollSettings.buttonDownSpeed : scrollSettings.gestureDownSpeed;
+  const fast = source === "button" ? scrollSettings.buttonFastDownSpeed : scrollSettings.gestureFastDownSpeed;
   switch (action) {
-    case "slowUp": startAutoScroll(-scrollSettings.downSpeed, startElement); break;
-    case "slow": startAutoScroll(scrollSettings.downSpeed, startElement); break;
-    case "fast": startAutoScroll(scrollSettings.fastDownSpeed, startElement); break;
+    case "slowUp": startAutoScroll(-normal, startElement, source); break;
+    case "fastUp": startAutoScroll(-fast, startElement, source); break;
+    case "slow": startAutoScroll(normal, startElement, source); break;
+    case "fast": startAutoScroll(fast, startElement, source); break;
+    case "extraFast": startAutoScroll(scrollSettings.gestureExtraFastDownSpeed, startElement, source); break;
     case "top": scrollPageTo(0); break;
-    case "nearBottom": scrollPageTo(getMaxScrollTop() * 0.95); break;
+    case "bottom": scrollPageToBottom(source); break;
   }
 }
 
@@ -675,13 +713,8 @@ function scheduleFullscreenVisibility() {
 }
 
 function renderContainer() {
-  removeGestures();
   removeContainer();
-  if (!scrollSettings || !document.documentElement) {
-    return;
-  }
-  if (scrollSettings.inputMode === "gesture") {
-    syncFullscreenVisibility();
+  if (!scrollSettings?.buttonEnabled || !document.documentElement) {
     return;
   }
   const size = scrollSettings.buttonSize;
@@ -700,10 +733,10 @@ function renderContainer() {
   ].join(";");
 
   container.append(
-    createButton("🔽", "아래로 자동 스크롤", () => runScrollAction("slow")),
-    createButton("⬆️", "페이지 최상단으로 이동", () => runScrollAction("top")),
-    createButton("⏬", "빠르게 아래로 자동 스크롤", () => runScrollAction("fast")),
-    createButton("⬇️", "페이지 95% 지점으로 이동", () => runScrollAction("nearBottom"))
+    createButton("🔽", "아래로 자동 스크롤", () => runScrollAction("slow", null, "button")),
+    createButton("⬆️", "페이지 최상단으로 이동", () => runScrollAction("top", null, "button")),
+    createButton("⏬", "빠르게 아래로 자동 스크롤", () => runScrollAction("fast", null, "button")),
+    createButton("⬇️", "페이지 최하단으로 이동", () => runScrollAction("bottom", null, "button"))
   );
   if (scrollSettings.showPositionHandle) container.append(createPositionHandle());
 
@@ -715,17 +748,27 @@ function renderContainer() {
 function applySettings(settings) {
   const currentHost = location.href;
   const normalizedSettings = normalizeScrollSettings(settings.floatingScrollSettings);
-  currentInputMode = normalizedSettings.inputMode;
-  const disabledSites = normalizeDisabledSites(normalizedSettings.inputMode === "gesture"
-    ? settings.floatingScrollGestureDisabledSites : settings.floatingScrollDisabledSites);
-  if (disabledSites.some((host) => matchesHost(currentHost, host))) {
-    scrollSettings = null;
-    renderContainer();
-    return;
+  normalizedSettings.gestureEnabled &&= !normalizeDisabledSites(settings.floatingScrollGestureDisabledSites)
+    .some((host) => matchesHost(currentHost, host));
+  normalizedSettings.buttonEnabled &&= !normalizeDisabledSites(settings.floatingScrollDisabledSites)
+    .some((host) => matchesHost(currentHost, host));
+  const previous = scrollSettings;
+  const buttonChanged = !previous || previous.buttonEnabled !== normalizedSettings.buttonEnabled ||
+    previous.buttonSize !== normalizedSettings.buttonSize || previous.opacity !== normalizedSettings.opacity ||
+    previous.showPositionHandle !== normalizedSettings.showPositionHandle ||
+    previous.position.x !== normalizedSettings.position.x || previous.position.y !== normalizedSettings.position.y;
+  const gestureChanged = !previous || previous.gestureEnabled !== normalizedSettings.gestureEnabled ||
+    previous.middleButtonGestures !== normalizedSettings.middleButtonGestures ||
+    JSON.stringify(previous.gestureDistances) !== JSON.stringify(normalizedSettings.gestureDistances);
+  scrollSettings = normalizedSettings;
+  if (gestureChanged) {
+    removeGestures();
+    if (!scrollSettings.gestureEnabled && (scrollSource === "gesture" || bottomRetrySource === "gesture")) {
+      stopAutoScroll();
+    }
   }
-
-  scrollSettings = normalizedSettings.enabled ? normalizedSettings : null;
-  renderContainer();
+  if (buttonChanged) renderContainer();
+  syncFullscreenVisibility();
 }
 
 function init() {
@@ -733,14 +776,18 @@ function init() {
 }
 
 function refreshForPageUrl() {
-  chrome.storage.sync.get(FLOATING_SCROLL_DEFAULT_SETTINGS, applySettings);
+  // Object defaults are recursively merged by Chrome, which would inject new
+  // feature fields into legacy settings before the migration can inspect them.
+  chrome.storage.sync.get(Object.keys(FLOATING_SCROLL_DEFAULT_SETTINGS), (stored) => {
+    applySettings({ ...FLOATING_SCROLL_DEFAULT_SETTINGS, ...stored });
+  });
 }
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (
     areaName !== "sync" ||
-    (!changes.floatingScrollSettings && currentInputMode &&
-      !(currentInputMode === "gesture" ? changes.floatingScrollGestureDisabledSites : changes.floatingScrollDisabledSites))
+    !changes.floatingScrollSettings && !changes.floatingScrollGestureDisabledSites &&
+      !changes.floatingScrollDisabledSites
   ) {
     return;
   }
@@ -753,13 +800,21 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
 document.addEventListener("yt-navigate-finish", refreshForPageUrl);
 window.addEventListener("popstate", refreshForPageUrl);
 
+window.addEventListener("pointerdown", (event) => {
+  if (!container || !container.contains(event.target)) cancelBottomRetries();
+}, true);
+window.addEventListener("touchstart", cancelBottomRetries, { capture: true, passive: true });
 window.addEventListener("mousedown", (event) => {
+  cancelBottomRetries();
   if (!container || !container.contains(event.target)) {
     rememberScrollableElement(event);
     stopAutoScroll();
   }
 }, true);
-window.addEventListener("wheel", rememberScrollableElement, { capture: true, passive: true });
+window.addEventListener("wheel", (event) => {
+  cancelBottomRetries();
+  rememberScrollableElement(event);
+}, { capture: true, passive: true });
 window.addEventListener("keydown", stopAutoScroll, true);
 window.addEventListener("blur", (event) => {
   // Element focus changes within a page must not cancel auto scrolling.
@@ -798,6 +853,10 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     stopAutoScroll();
   }
+});
+window.addEventListener("pagehide", () => {
+  cancelBottomRetries();
+  stopAutoScroll();
 });
 
 if (document.readyState === "loading") {

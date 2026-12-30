@@ -1,4 +1,8 @@
 (() => {
+  const controls = globalThis.NyanKatMengzhanControls;
+  if (!controls) {
+    return;
+  }
   const settingKey = "mengzhanBaiduEnabled";
   const requestEvent = "nyankat-mengzhan-popup-request";
   const resultEvent = "nyankat-mengzhan-popup-result";
@@ -6,9 +10,6 @@
   const articlePath = /^\/article\/[0-9]{6,7}\/?$/;
   const resourcePath = /^\/resource\/[A-Za-z0-9_-]+\/?$/;
   const sharePath = /^\/s\/[A-Za-z0-9_-]+\/?$/;
-  const vipLabel = "使用VIP获取";
-  const resourceLabel = "百度网盘下载";
-  const downloadLabel = "前往下载";
   const vipTimeout = 30_000;
   const resourceTimeout = 35_000;
   const captureTimeout = 15_000;
@@ -18,29 +19,6 @@
   let articleController;
   let activeArticleButton;
   let resourceController;
-
-  function isReadyButton(button) {
-    return !button.matches(":disabled, [aria-disabled='true']") &&
-      button.getClientRects().length > 0 && getComputedStyle(button).visibility === "visible";
-  }
-
-  function findButton(scope, selector, label) {
-    return Array.from(scope.querySelectorAll(selector)).find((button) =>
-      button.textContent.trim() === label && isReadyButton(button));
-  }
-
-  function findCode() {
-    for (const button of document.querySelectorAll(".download-page-box button.el-button--info")) {
-      if (!isReadyButton(button)) {
-        continue;
-      }
-      const match = button.textContent.trim().match(/^提取码\s*(?:[（(]\s*点击复制\s*[）)])?\s*[:：]\s*([A-Za-z0-9]+)\s*$/);
-      if (match) {
-        return match[1];
-      }
-    }
-    return null;
-  }
 
   function waitFor(find, timeout, signal) {
     return new Promise((resolve) => {
@@ -75,7 +53,10 @@
         childList: true,
         characterData: true,
         attributes: true,
-        attributeFilter: ["class", "disabled", "aria-disabled", "hidden", "style"],
+        attributeFilter: [
+          "class", "disabled", "aria-disabled", "hidden", "style",
+          "role", "aria-label", "aria-hidden", "inert", "aria-level", "href", "title"
+        ],
       });
       check();
     });
@@ -97,7 +78,11 @@
     if (action === "resource") {
       return url.origin === location.origin && resourcePath.test(url.pathname) ? url : null;
     }
-    return url.origin === "https://pan.baidu.com" && sharePath.test(url.pathname) ? url : null;
+    const surls = url.searchParams.getAll("surl");
+    const shareInit = url.pathname === "/share/init" && surls.length === 1 &&
+      /^[A-Za-z0-9_-]{1,128}$/.test(surls[0]);
+    return url.origin === "https://pan.baidu.com" &&
+      (sharePath.test(url.pathname) || shareInit) ? url : null;
   }
 
   function capturePopup(button, action, invoke, signal) {
@@ -146,30 +131,20 @@
     });
   }
 
-  async function followArticle(button, isVip, signal) {
+  async function followArticle(context, signal) {
     const pathname = location.pathname;
-    const info = button.closest(".download-info");
-    const row = info.closest(".download-item") || info;
-    const onlyDownload = document.querySelectorAll(".download-info").length === 1;
-    const downloadButton = isVip ? await waitFor(() => {
+    const downloadButton = context.kind === "vip" ? await waitFor(() => {
       if (location.pathname !== pathname) {
         return null;
       }
-      if (row.isConnected) {
-        return findButton(row, ".download-info button.el-button", resourceLabel);
-      }
-      // Also handle a complete rerender of the sole download row.
-      if (onlyDownload && document.querySelectorAll(".download-info").length === 1) {
-        return findButton(document, ".download-info button.el-button", resourceLabel);
-      }
-      return null;
-    }, vipTimeout, signal) : button;
+      return controls.findResourceControl(context);
+    }, vipTimeout, signal) : context.control;
 
     if (!downloadButton || location.pathname !== pathname) {
       return;
     }
     activeArticleButton = downloadButton;
-    const captured = await capturePopup(downloadButton, "resource", isVip, signal);
+    const captured = await capturePopup(downloadButton, "resource", context.kind === "vip", signal);
     if (!captured) {
       return;
     }
@@ -201,19 +176,29 @@
     let captured;
     let success = false;
     try {
-      const button = await waitFor(() => location.pathname === pathname &&
-        findButton(document, ".download-page-box button.el-button--primary", downloadLabel), resourceTimeout, signal);
-      if (!button) {
+      const context = await waitFor(() => location.pathname === pathname &&
+        controls.findResourcePageContext(), resourceTimeout, signal);
+      if (!context) {
         return;
       }
-      captured = await capturePopup(button, "baidu", true, signal);
-      if (!captured || signal.aborted) {
+      let target;
+      if (context.destination) {
+        // Direct share links do not need a synthetic click or popup interception.
+        target = validDestination(context.destination, "baidu");
+      } else {
+        captured = await capturePopup(context.control, "baidu", true, signal);
+        target = captured?.destination;
+      }
+      if (!target || signal.aborted) {
         return;
       }
-      const target = captured.destination;
-      let code = findCode();
-      if (!code && !target.searchParams.getAll("pwd").some(Boolean)) {
-        code = await waitFor(findCode, codeTimeout, signal);
+      let code = null;
+      if (!target.searchParams.getAll("pwd").some(Boolean)) {
+        code = controls.findExtractionCode(context);
+        if (!code) {
+          code = await waitFor(() => location.pathname === pathname &&
+            controls.findExtractionCode(context), codeTimeout, signal);
+        }
       }
       if (!signal.aborted && location.pathname === pathname) {
         const response = await chrome.runtime.sendMessage({ type: "nyankat-mengzhan-open-baidu", url: target.href, code });
@@ -249,13 +234,12 @@
     if (!enabled || !event.isTrusted || !articlePath.test(location.pathname)) {
       return;
     }
-    const button = event.target instanceof Element && event.target.closest(".download-info button.el-button");
-    if (!button || !isReadyButton(button)) {
+    const button = controls.getArticleControl(event.target);
+    if (!button || !controls.isReadyControl(button)) {
       return;
     }
-    const label = button.textContent.trim();
-    const isVip = label === vipLabel && button.classList.contains("el-button--primary");
-    if (!isVip && label !== resourceLabel) {
+    const context = controls.getArticleContext(button);
+    if (!context) {
       return;
     }
     if (articleController) {
@@ -267,7 +251,7 @@
     }
 
     articleController = new AbortController();
-    followArticle(button, isVip, articleController.signal).catch(() => {}).finally(() => {
+    followArticle(context, articleController.signal).catch(() => {}).finally(() => {
       articleController = null;
       activeArticleButton = null;
     });

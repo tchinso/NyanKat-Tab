@@ -3,20 +3,49 @@
 (() => {
   const labels = {
     top: "↑ 페이지 최상단으로 이동",
+    fastUp: "↑ 빠르게 위로 스크롤",
     slowUp: "↑ 천천히 위로 스크롤",
     slow: "↓ 천천히 아래로 스크롤",
     fast: "↓ 빠르게 아래로 스크롤",
-    nearBottom: "↓ 페이지 95% 지점으로 이동"
+    extraFast: "↓ 매우 빠르게 아래로 스크롤",
+    bottom: "↓ 페이지 최하단으로 이동"
   };
+  const auxclickSuppressMs = 500;
+  const wheelExcludedSelector = [
+    "a[href]", "area[href]", "button", "input", "select", "textarea", "option", "summary", "label",
+    "video[controls]", "audio[controls]",
+    "[contenteditable='']", "[contenteditable='true']", "[contenteditable='plaintext-only']",
+    "[role='button']", "[role='link']", "[role='checkbox']", "[role='radio']", "[role='switch']",
+    "[role='slider']", "[role='spinbutton']", "[role='textbox']", "[role='combobox']",
+    "[role='tab']", "[role='menuitem']"
+  ].join(", ");
 
   function getAction(dx, dy, thresholds) {
     if (Math.abs(dy) <= Math.abs(dx)) return null;
     if (dy <= -thresholds.upLong) return "top";
+    if (dy <= -thresholds.upMedium) return "fastUp";
     if (dy <= -thresholds.upShort) return "slowUp";
-    if (dy >= thresholds.long) return "nearBottom";
+    if (dy >= thresholds.long) return "bottom";
+    if (dy >= thresholds.extra) return "extraFast";
     if (dy >= thresholds.medium) return "fast";
     if (dy >= thresholds.short) return "slow";
     return null;
+  }
+
+  function isWheelExcluded(event) {
+    const path = typeof event.composedPath === "function" ? event.composedPath() : [];
+    const nodes = path.length ? path : [event.target];
+    return nodes.some((node) => node instanceof Element && node.matches(wheelExcludedSelector));
+  }
+
+  function isScrollButton(event) {
+    const path = typeof event.composedPath === "function" ? event.composedPath() : [event.target];
+    return path.some((node) => {
+      for (let current = node; current instanceof Element; current = current.parentElement) {
+        if (current.matches("[data-nyankat-floating-scroll]")) return true;
+      }
+      return false;
+    });
   }
 
   function createOverlay() {
@@ -44,13 +73,14 @@
     return { host, label, context };
   }
 
-  function attach({ thresholds, onAction }) {
+  function attach({ thresholds, middleButtonGestures = false, onAction }) {
     const controller = new AbortController();
     const options = { capture: true, signal: controller.signal };
     let stroke = null;
     let overlay = null;
     let suppressMenuUntil = 0;
     let allowNextMenuUntil = 0;
+    let suppressAuxclickUntil = 0;
 
     function clearStroke() {
       const previous = stroke;
@@ -71,7 +101,8 @@
       if (!overlay && (action || Math.hypot(dx, dy) >= 4)) {
         overlay = createOverlay();
         // Keep tracking an established stroke when the pointer crosses a frame.
-        if (stroke.target.isConnected && stroke.target.setPointerCapture && event.buttons === 2) {
+        if (stroke.target.isConnected && stroke.target.setPointerCapture &&
+            event.buttons === stroke.buttons) {
           try { stroke.target.setPointerCapture(stroke.id); } catch { /* Pointer already released. */ }
         }
       }
@@ -96,34 +127,57 @@
     window.addEventListener("pointerdown", (event) => {
       clearStroke();
       suppressMenuUntil = 0;
+      suppressAuxclickUntil = 0;
       const allowMenu = performance.now() < allowNextMenuUntil;
       allowNextMenuUntil = 0;
-      if (event.pointerType !== "mouse" || event.button !== 2 || event.buttons !== 2) return;
-      if (allowMenu) return;
+      if (event.pointerType !== "mouse") return;
+      if (isScrollButton(event)) return;
+      let button;
+      if (event.button === 2 && event.buttons === 2) {
+        if (allowMenu) return;
+        button = 2;
+      } else if (event.button === 1 && event.buttons === 4) {
+        if (!middleButtonGestures || isWheelExcluded(event)) return;
+        button = 1;
+      } else {
+        return;
+      }
       stroke = {
-        id: event.pointerId, target: event.target,
+        id: event.pointerId, target: event.target, button, buttons: event.buttons,
         startX: event.clientX, startY: event.clientY, x: event.clientX, y: event.clientY,
         action: null, hadEarlyMenu: false
       };
     }, options);
 
+    window.addEventListener("mousedown", (event) => {
+      if (!stroke || stroke.button !== 1 || event.button !== 1 || event.buttons !== 4 ||
+          isWheelExcluded(event)) {
+        return;
+      }
+      if (event.cancelable !== false) event.preventDefault();
+    }, options);
+
     window.addEventListener("pointermove", (event) => {
       if (!stroke || stroke.id !== event.pointerId) return;
-      if (event.buttons !== 2) return clearStroke();
+      if (event.buttons !== stroke.buttons) return clearStroke();
       updateStroke(event);
     }, options);
 
     window.addEventListener("pointerup", (event) => {
       if (!stroke || stroke.id !== event.pointerId) return;
-      if (event.button !== 2) return clearStroke();
+      if (event.button !== stroke.button || event.buttons !== 0) return clearStroke();
       updateStroke(event);
-      const { action, target, hadEarlyMenu } = stroke;
+      const { action, target, hadEarlyMenu, button } = stroke;
       clearStroke();
       if (action) {
-        suppressMenuUntil = performance.now() + 500;
+        if (button === 2) {
+          suppressMenuUntil = performance.now() + 500;
+        } else {
+          suppressAuxclickUntil = performance.now() + auxclickSuppressMs;
+        }
         event.preventDefault();
         onAction(action, target);
-      } else if (hadEarlyMenu) {
+      } else if (hadEarlyMenu && button === 2) {
         // Some browsers open the native menu on press. Reserve the next quick
         // right click for that menu after an unrecognized first click.
         allowNextMenuUntil = performance.now() + 750;
@@ -131,11 +185,23 @@
     }, options);
 
     window.addEventListener("contextmenu", (event) => {
-      if (event.button !== 2 || (!stroke && performance.now() >= suppressMenuUntil)) return;
-      if (stroke) stroke.hadEarlyMenu = true;
+      const rightStroke = stroke && stroke.button === 2;
+      if (event.button !== 2 || (!rightStroke && performance.now() >= suppressMenuUntil)) return;
+      if (rightStroke) stroke.hadEarlyMenu = true;
       event.preventDefault();
       event.stopImmediatePropagation();
       suppressMenuUntil = 0;
+    }, options);
+
+    window.addEventListener("auxclick", (event) => {
+      if (event.button !== 1) return;
+      if (performance.now() >= suppressAuxclickUntil) {
+        suppressAuxclickUntil = 0;
+        return;
+      }
+      suppressAuxclickUntil = 0;
+      if (event.cancelable !== false) event.preventDefault();
+      event.stopImmediatePropagation();
     }, options);
 
     for (const type of ["lostpointercapture", "pointercancel"]) {

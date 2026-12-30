@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "NyanKatX3 Tab",
-  "version": "1.8.1",
+  "version": "1.8.3",
   "description": "New tab redirect, link previews, on-device translation, subtitles, Base64 and QR decoding, auto-scroll, and kio.ac downloads.",
   "icons": {
     "16": "icon16.png",
@@ -41,13 +41,13 @@
   "content_scripts": [
     {
       "matches": ["http://*/*", "https://*/*"],
-      "js": ["mengzhan-baidu-main.js"],
+      "js": ["mengzhan-baidu-controls-main.js", "mengzhan-baidu-main.js"],
       "world": "MAIN",
       "run_at": "document_start"
     },
     {
       "matches": ["http://*/*", "https://*/*"],
-      "js": ["mengzhan-baidu.js"],
+      "js": ["mengzhan-baidu-controls.js", "mengzhan-baidu.js"],
       "run_at": "document_start"
     },
     {

@@ -1,14 +1,12 @@
 "use strict";
 
 const DEFAULT_SCROLL_SETTINGS = {
-  enabled: true,
-  inputMode: "gesture",
+  ...NyanKatScrollPreferences.DEFAULT_FEATURE_SETTINGS,
   gestureDistances: NyanKatScrollPreferences.DEFAULT_GESTURE_DISTANCES,
   showPositionHandle: true,
   buttonSize: 72,
   opacity: 0.2,
-  downSpeed: 7.5,
-  fastDownSpeed: 45,
+  middleButtonGestures: false,
   position: { x: 1, y: 0.5 }
 };
 
@@ -32,199 +30,223 @@ const DEFAULT_SETTINGS = {
   ]
 };
 
-const enabledInput = document.querySelector("#enabled");
-const inputModeSelect = document.querySelector("#inputMode");
+const gestureEnabledInput = document.querySelector("#gestureEnabled");
+const buttonEnabledInput = document.querySelector("#buttonEnabled");
 const buttonControls = document.querySelector("#buttonControls");
 const gestureControls = document.querySelector("#gestureControls");
 const distanceError = document.querySelector("#distanceError");
 const distanceInputs = {
   upShort: document.querySelector("#gestureUpShort"),
+  upMedium: document.querySelector("#gestureUpMedium"),
   upLong: document.querySelector("#gestureUpLong"),
   short: document.querySelector("#gestureShort"),
   medium: document.querySelector("#gestureMedium"),
+  extra: document.querySelector("#gestureExtra"),
   long: document.querySelector("#gestureLong")
 };
-const showPositionHandleInput = document.querySelector("#showPositionHandle");
-const buttonSizeInput = document.querySelector("#buttonSize");
-const opacityInput = document.querySelector("#opacity");
-const downSpeedInput = document.querySelector("#downSpeed");
-const fastDownSpeedInput = document.querySelector("#fastDownSpeed");
+const checkboxInputs = {
+  gestureEnabled: gestureEnabledInput,
+  buttonEnabled: buttonEnabledInput,
+  showPositionHandle: document.querySelector("#showPositionHandle"),
+  middleButtonGestures: document.querySelector("#middleButtonGestures")
+};
+const numericInputs = {
+  gestureDownSpeed: { input: document.querySelector("#gestureDownSpeed"), min: 0.25, max: 80 },
+  gestureFastDownSpeed: { input: document.querySelector("#gestureFastDownSpeed"), min: 0.25, max: 80 },
+  gestureExtraFastDownSpeed: { input: document.querySelector("#gestureExtraFastDownSpeed"), min: 0.25, max: 80 },
+  buttonDownSpeed: { input: document.querySelector("#buttonDownSpeed"), min: 0.25, max: 80 },
+  buttonFastDownSpeed: { input: document.querySelector("#buttonFastDownSpeed"), min: 0.25, max: 80 },
+  buttonSize: { input: document.querySelector("#buttonSize"), min: 20, max: 140 },
+  opacity: { input: document.querySelector("#opacity"), min: 0, max: 1 }
+};
 const disabledSitesInput = document.querySelector("#disabledSites");
 const gestureDisabledSitesInput = document.querySelector("#gestureDisabledSites");
-const scrollControls = document.querySelector("#scrollControls");
 const statusElement = document.querySelector("#status");
-let position = { ...DEFAULT_SCROLL_SETTINGS.position };
 let saveTimer = 0;
-let statusTimer = 0;
 let pendingSettings = {};
 let pendingSites = {};
 let saveQueue = Promise.resolve();
-
-function normalizeHost(value) {
-  return NyanKatScrollSites.normalizeSite(value);
-}
+const invalidNumbers = new Set();
 
 function clampNumber(value, min, max, fallback) {
+  if (value === null || value === undefined || value === "") return fallback;
   const numberValue = Number(value);
-  if (!Number.isFinite(numberValue)) {
-    return fallback;
-  }
-
+  if (!Number.isFinite(numberValue)) return fallback;
   return Math.min(max, Math.max(min, numberValue));
 }
 
 function normalizeScrollSettings(value) {
+  const settings = value && typeof value === "object" ? value : {};
   return {
-    enabled: !value || value.enabled !== false,
-    inputMode: NyanKatScrollPreferences.normalizeInputMode(value?.inputMode),
-    gestureDistances: NyanKatScrollPreferences.normalizeGestureDistances(value?.gestureDistances),
-    showPositionHandle: !value || value.showPositionHandle !== false,
-    buttonSize: clampNumber(value && value.buttonSize, 20, 140, DEFAULT_SCROLL_SETTINGS.buttonSize),
-    opacity: clampNumber(value && value.opacity, 0, 1, DEFAULT_SCROLL_SETTINGS.opacity),
-    downSpeed: clampNumber(value && value.downSpeed, 0.25, 80, DEFAULT_SCROLL_SETTINGS.downSpeed),
-    fastDownSpeed: clampNumber(
-      value && value.fastDownSpeed,
-      0.25,
-      80,
-      DEFAULT_SCROLL_SETTINGS.fastDownSpeed
-    ),
-    position: {
-      x: clampNumber(
-        value && value.position && value.position.x,
-        0,
-        1,
-        DEFAULT_SCROLL_SETTINGS.position.x
-      ),
-      y: clampNumber(
-        value && value.position && value.position.y,
-        0,
-        1,
-        DEFAULT_SCROLL_SETTINGS.position.y
-      )
-    }
+    ...NyanKatScrollPreferences.normalizeFeatureSettings(settings),
+    gestureDistances: NyanKatScrollPreferences.normalizeStoredGestureDistances(settings),
+    showPositionHandle: settings.showPositionHandle !== false,
+    buttonSize: clampNumber(settings.buttonSize, 20, 140, DEFAULT_SCROLL_SETTINGS.buttonSize),
+    opacity: clampNumber(settings.opacity, 0, 1, DEFAULT_SCROLL_SETTINGS.opacity),
+    middleButtonGestures: settings.middleButtonGestures === true
   };
 }
 
 function normalizeDisabledSites(value) {
   const lines = Array.isArray(value) ? value : String(value || "").split(/\r?\n/);
-  return Array.from(new Set(lines.map(normalizeHost).filter(Boolean)));
+  return Array.from(new Set(lines.map(NyanKatScrollSites.normalizeSite).filter(Boolean)));
 }
 
 function setStatus(text) {
-  window.clearTimeout(statusTimer);
   statusElement.textContent = text;
-  if (text === "저장 실패") return;
-  statusTimer = window.setTimeout(() => {
-    statusElement.textContent = "저장됨";
-  }, 1200);
+  statusElement.dataset.state = text === "저장 실패" || text === "거리 확인" || text === "값 확인"
+    ? "error" : "";
 }
 
-function setControlsEnabled(enabled) {
-  for (const control of scrollControls.querySelectorAll("input, select")) {
-    control.disabled = !enabled;
-  }
+function setInvalid(input, invalid) {
+  if (invalid) input.setAttribute("aria-invalid", "true");
+  else input.removeAttribute("aria-invalid");
 }
 
-function showModeControls() {
-  const gestures = inputModeSelect.value === "gesture";
-  buttonControls.hidden = gestures;
-  gestureControls.hidden = !gestures;
-}
-
-function collectSettings() {
-  return normalizeScrollSettings({
-    enabled: enabledInput.checked,
-    inputMode: inputModeSelect.value,
-    showPositionHandle: showPositionHandleInput.checked,
-    buttonSize: buttonSizeInput.value,
-    opacity: opacityInput.value,
-    downSpeed: downSpeedInput.value,
-    fastDownSpeed: fastDownSpeedInput.value,
-    position
-  });
-}
-
-function saveSoon(event) {
-  if (event.target === disabledSitesInput || event.target === gestureDisabledSitesInput) {
-    const key = event.target === disabledSitesInput ? "floatingScrollDisabledSites" : "floatingScrollGestureDisabledSites";
-    pendingSites[key] = normalizeDisabledSites(event.target.value);
-  } else if (Object.values(distanceInputs).includes(event.target)) {
-    const distances = Object.fromEntries(
-      Object.entries(distanceInputs).map(([key, input]) => [key, Number(input.value)])
-    );
-    distanceError.hidden = NyanKatScrollPreferences.isValidGestureDistances(distances);
-    if (!distanceError.hidden) {
-      delete pendingSettings.gestureDistances;
-      return;
+function validateDistances(distances) {
+  const directions = [
+    ["upShort", "upMedium", "upLong"],
+    ["short", "medium", "extra", "long"]
+  ];
+  for (const direction of directions) {
+    let previous = 0;
+    for (const key of direction) {
+      const input = distanceInputs[key];
+      const value = distances[key];
+      setInvalid(input, !input.value.trim() || !Number.isSafeInteger(value) || value <= previous);
+      previous = value;
     }
-    pendingSettings.gestureDistances = distances;
-  } else {
-    if (event.target === inputModeSelect) showModeControls();
-    const key = event.target.id;
-    const settings = collectSettings();
-    if (Object.hasOwn(settings, key) && key !== "position") pendingSettings[key] = settings[key];
   }
+  const valid = NyanKatScrollPreferences.isValidGestureDistances(distances);
+  distanceError.hidden = valid;
+  return valid;
+}
+
+function idleStatus() {
+  if (!distanceError.hidden) return "거리 확인";
+  if (invalidNumbers.size) return "값 확인";
+  return "저장됨";
+}
+
+function setControlsEnabled() {
+  gestureControls.disabled = !gestureEnabledInput.checked;
+  buttonControls.disabled = !buttonEnabledInput.checked;
+}
+
+async function flushPending() {
+  const changedSettings = pendingSettings;
+  const changedSites = pendingSites;
+  pendingSettings = {};
+  pendingSites = {};
+  let failed = false;
+
+  if (Object.keys(changedSettings).length) {
+    try {
+      // Background serializes these edits with a simultaneous button-position drag.
+      const response = await chrome.runtime.sendMessage({
+        type: "nyankat-scroll-update-settings", changes: changedSettings
+      });
+      if (!response?.ok) throw new Error("Could not save scroll settings");
+    } catch {
+      pendingSettings = { ...changedSettings, ...pendingSettings };
+      failed = true;
+    }
+  }
+
+  if (Object.keys(changedSites).length) {
+    try {
+      await chrome.storage.sync.set(changedSites);
+    } catch {
+      pendingSites = { ...changedSites, ...pendingSites };
+      failed = true;
+    }
+  }
+
+  if (failed) {
+    setStatus("저장 실패");
+  } else if (Object.keys(pendingSettings).length || Object.keys(pendingSites).length) {
+    setStatus("저장 중");
+  } else {
+    setStatus(idleStatus());
+  }
+}
+
+function scheduleSave() {
   window.clearTimeout(saveTimer);
+  setStatus("저장 중");
   saveTimer = window.setTimeout(() => {
-    saveQueue = saveQueue.then(async () => {
-      const changedSettings = pendingSettings;
-      const changedSites = pendingSites;
-      pendingSettings = {};
-      pendingSites = {};
-      if (!Object.keys(changedSettings).length && !Object.keys(changedSites).length) return;
-      try {
-        const update = {};
-        if (Object.keys(changedSettings).length) {
-          // The page can stay open while a position drag or another settings page
-          // changes storage. Merge only edited controls into the latest values.
-          const stored = await chrome.storage.sync.get({ floatingScrollSettings: DEFAULT_SCROLL_SETTINGS });
-          update.floatingScrollSettings = {
-            ...normalizeScrollSettings(stored.floatingScrollSettings), ...changedSettings
-          };
-        }
-        Object.assign(update, changedSites);
-        await chrome.storage.sync.set(update);
-        setStatus("저장됨");
-      } catch {
-        // Retain failed edits for the next attempt without replacing newer input.
-        pendingSettings = { ...changedSettings, ...pendingSettings };
-        pendingSites = { ...changedSites, ...pendingSites };
-        setStatus("저장 실패");
-      }
-    });
+    saveQueue = saveQueue.then(flushPending);
   }, 200);
 }
 
-function render(settings, disabledSites, gestureDisabledSites) {
-  const normalizedSettings = normalizeScrollSettings(settings);
-  position = normalizedSettings.position;
-  enabledInput.checked = normalizedSettings.enabled;
-  inputModeSelect.value = normalizedSettings.inputMode;
-  for (const [key, input] of Object.entries(distanceInputs)) {
-    input.value = String(normalizedSettings.gestureDistances[key]);
+function saveSoon(event) {
+  const target = event.target;
+  if (target === disabledSitesInput || target === gestureDisabledSitesInput) {
+    const key = target === disabledSitesInput ? "floatingScrollDisabledSites" : "floatingScrollGestureDisabledSites";
+    pendingSites[key] = normalizeDisabledSites(target.value);
+  } else if (Object.values(distanceInputs).includes(target)) {
+    const distances = Object.fromEntries(
+      Object.entries(distanceInputs).map(([key, input]) => [key, Number(input.value)])
+    );
+    if (!validateDistances(distances)) {
+      delete pendingSettings.gestureDistances;
+      setStatus("거리 확인");
+      return;
+    }
+    pendingSettings.gestureDistances = distances;
+  } else if (Object.hasOwn(checkboxInputs, target.id)) {
+    pendingSettings[target.id] = target.checked;
+  } else if (Object.hasOwn(numericInputs, target.id)) {
+    const { min, max } = numericInputs[target.id];
+    const value = Number(target.value);
+    if (!target.value.trim() || !Number.isFinite(value) || value < min || value > max) {
+      delete pendingSettings[target.id];
+      invalidNumbers.add(target.id);
+      setInvalid(target, true);
+      setStatus("값 확인");
+      return;
+    }
+    invalidNumbers.delete(target.id);
+    setInvalid(target, false);
+    pendingSettings[target.id] = value;
+  } else {
+    return;
   }
-  showModeControls();
-  showPositionHandleInput.checked = normalizedSettings.showPositionHandle;
-  buttonSizeInput.value = String(normalizedSettings.buttonSize);
-  opacityInput.value = String(normalizedSettings.opacity);
-  downSpeedInput.value = String(normalizedSettings.downSpeed);
-  fastDownSpeedInput.value = String(normalizedSettings.fastDownSpeed);
-  disabledSitesInput.value = normalizeDisabledSites(disabledSites).join("\n");
-  gestureDisabledSitesInput.value = normalizeDisabledSites(gestureDisabledSites).join("\n");
-  setControlsEnabled(normalizedSettings.enabled);
+  scheduleSave();
 }
 
-enabledInput.addEventListener("change", (event) => {
-  setControlsEnabled(enabledInput.checked);
-  saveSoon(event);
-});
-scrollControls.addEventListener("input", saveSoon);
-scrollControls.addEventListener("change", saveSoon);
-disabledSitesInput.addEventListener("input", saveSoon);
-disabledSitesInput.addEventListener("change", saveSoon);
-gestureDisabledSitesInput.addEventListener("input", saveSoon);
-gestureDisabledSitesInput.addEventListener("change", saveSoon);
+function render(settings, disabledSites, gestureDisabledSites) {
+  const normalized = normalizeScrollSettings(settings);
+  for (const [key, input] of Object.entries(checkboxInputs)) input.checked = normalized[key];
+  for (const [key, { input }] of Object.entries(numericInputs)) input.value = String(normalized[key]);
+  for (const [key, input] of Object.entries(distanceInputs)) input.value = String(normalized.gestureDistances[key]);
+  disabledSitesInput.value = normalizeDisabledSites(disabledSites).join("\n");
+  gestureDisabledSitesInput.value = normalizeDisabledSites(gestureDisabledSites).join("\n");
+  gestureEnabledInput.disabled = false;
+  buttonEnabledInput.disabled = false;
+  setControlsEnabled();
+  setStatus("저장됨");
+  document.documentElement.dataset.settingsReady = "true";
+}
 
-chrome.storage.sync.get(DEFAULT_SETTINGS, (settings) => {
+for (const input of [gestureEnabledInput, buttonEnabledInput]) {
+  input.addEventListener("change", (event) => {
+    setControlsEnabled();
+    saveSoon(event);
+  });
+}
+for (const container of [gestureControls, buttonControls]) {
+  container.addEventListener("input", saveSoon);
+  container.addEventListener("change", saveSoon);
+}
+
+chrome.storage.sync.get(Object.keys(DEFAULT_SETTINGS), (stored) => {
+  if (chrome.runtime.lastError) {
+    setStatus("저장 실패");
+    return;
+  }
+  // Object defaults can be merged into nested stored values by Chrome. Apply
+  // defaults only to missing top-level keys so legacy settings remain intact.
+  const settings = { ...DEFAULT_SETTINGS, ...stored };
   render(settings.floatingScrollSettings, settings.floatingScrollDisabledSites, settings.floatingScrollGestureDisabledSites);
 });
